@@ -1,0 +1,6 @@
+{
+  "name": "ROAM’S AUDIT",
+  "description": "Plateforme intelligente d’investigation et d’audit logiciel multi-agents. Comprendre avant de conseiller. Prouver avant d’affirmer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
