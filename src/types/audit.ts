@@ -49,9 +49,106 @@ export interface RemediationProposal {
   createdAt: string;
 }
 
+export type AgentId =
+  | 'exploration'
+  | 'architecture'
+  | 'security'
+  | 'quality'
+  | 'tests'
+  | 'synthesis';
+
+export type AuditMode = 'autonomous' | 'hybrid';
+
+export type MissionStatus =
+  | 'pending'
+  | 'running'
+  | 'completed'
+  | 'skipped'
+  | 'failed';
+
+export interface AuditPlanItem {
+  id: string;
+  agentId: AgentId;
+  title: string;
+  reason: string;
+  required: boolean;
+  enabled: boolean;
+  scopeCount?: number;
+}
+
+export interface AgentMission {
+  id: string;
+  agentId: AgentId;
+  title: string;
+  reason: string;
+  stage: number;
+  dependsOn: AgentId[];
+  status: MissionStatus;
+  durationMs?: number;
+  findingsProduced?: number;
+  summary?: string;
+}
+
+export interface VerificationRequest {
+  id: string;
+  fromAgent: AgentId;
+  toAgent: AgentId;
+  kind:
+    | 'CHECK_UPSTREAM_AUTH'
+    | 'CHECK_TEST_COVERAGE'
+    | 'CHECK_SECURITY_IMPACT'
+    | 'CHECK_FILE_TRACKING'
+    | 'CHECK_MODULE_COUPLING';
+  targetFile: string;
+  targetLine?: number | null;
+  findingId?: string;
+  question: string;
+}
+
+export interface VerificationResolution {
+  requestId: string;
+  fromAgent: AgentId;
+  toAgent: AgentId;
+  targetFile: string;
+  kind: VerificationRequest['kind'];
+  outcome: 'CONFIRMED' | 'CONTRADICTED' | 'INCONCLUSIVE' | 'MISSING_DATA';
+  summary: string;
+  evidenceNote: string;
+  durationMs: number;
+}
+
+export interface ConflictRecord {
+  id: string;
+  type:
+    | 'DUPLICATE_MERGE'
+    | 'CATEGORY_PRECEDENCE'
+    | 'CONTEXT_CONTRADICTION'
+    | 'SECURITY_QUALITY_OVERLAP'
+    | 'CERTAINTY_CAP';
+  target: string;
+  agentsInvolved: AgentId[];
+  description: string;
+  resolution: string;
+  finalCertainty?: Certainty;
+}
+
+export interface ProposedTestCase {
+  id: string;
+  findingId?: string;
+  targetFile: string;
+  title: string;
+  type: 'Unitaire' | 'Intégration' | 'Sécurité' | 'Fonctionnel';
+  objective: string;
+  steps: string[];
+  expectedResult: string;
+  executed: false;
+}
+
 export interface Finding {
   id: string;
+  fingerprint?: string;
   ruleId: string;
+  mergedRuleIds?: string[];
   ref: string;
   t: string; // Title
   q: Certainty;
@@ -65,6 +162,7 @@ export interface Finding {
   ow: string;
   cv: number | null;
   ag: string; // Agent name
+  agentId?: AgentId;
   p: string; // Proof / technical rationale
   cs: string; // Consequences
   r: string; // Recommendation
@@ -73,6 +171,7 @@ export interface Finding {
   ev: EvidenceItem[];
   hist: DecisionHistoryItem[];
   remediation?: RemediationProposal;
+  proposedTests?: ProposedTestCase[];
 }
 
 export interface ModuleCard {
@@ -89,6 +188,10 @@ export interface ModuleCard {
   rulesHint: string;
 }
 
+export interface ImportCycle {
+  nodes: string[];
+}
+
 export interface ProjectFacts {
   fichiers: number;
   langages: Record<string, number>;
@@ -98,6 +201,8 @@ export interface ProjectFacts {
   scripts: Record<string, string>;
   entrees: string[];
   edges: Array<[string, string]>;
+  resolvedEdges?: Array<[string, string]>;
+  importCycles?: ImportCycle[];
   allRoutes: string[];
   routes: string[];
   variables_env: string[];
@@ -140,6 +245,14 @@ export interface ChatMessage {
   error?: boolean;
 }
 
+export interface AttackChainResult {
+  title: string;
+  description: string;
+  linkReason: string;
+  linkStrength: 'direct' | 'module' | 'global';
+  chain: Finding[];
+}
+
 export interface AuditResult {
   runId: string;
   projectName: string;
@@ -159,6 +272,12 @@ export interface AuditResult {
   explanationSource: 'ai' | 'local';
   explanationError?: string;
   plan: string[];
+  auditMode?: AuditMode;
+  missions?: AgentMission[];
+  verifications?: VerificationResolution[];
+  conflicts?: ConflictRecord[];
+  proposedTests?: ProposedTestCase[];
+  missingInfo?: string[];
   coverage: CoverageItem[];
   coverageScore: number;
   logs: AuditLogEntry[];
@@ -194,6 +313,7 @@ export interface UserPreferences {
   language: string;
   profile: string;
   aiConsent: boolean;
+  auditMode?: AuditMode;
 }
 
 export const CERTAINTY_LABEL: Record<Certainty, string> = {

@@ -9,6 +9,7 @@ import { ResultsView } from './views/ResultsView';
 import { MapView } from './views/MapView';
 import { ChainsView } from './views/ChainsView';
 import {
+  AuditCancelledError,
   deleteAuditHistoryItem,
   loadAuditHistory,
   runAuditPipeline,
@@ -16,16 +17,21 @@ import {
 import { createSampleProject } from './lib/sampleProject';
 import {
   CERTAINTY_LABEL,
+  type AgentMission,
   type AppView,
   type AuditHistorySummary,
   type AuditLogEntry,
+  type AuditMode,
+  type AuditPlanItem,
   type AuditResult,
   type Certainty,
   type ChatMessage,
+  type ConflictRecord,
   type Finding,
   type ProjectFacts,
   type RemediationProposal,
   type UserPreferences,
+  type VerificationResolution,
   type VirtualFile,
 } from './types/audit';
 
@@ -38,6 +44,7 @@ const DEFAULT_PREFS: UserPreferences = {
   language: 'fr',
   profile: 'Développeur indépendant',
   aiConsent: true,
+  auditMode: 'autonomous',
 };
 
 const VALID_VIEWS: AppView[] = [
@@ -87,7 +94,16 @@ export default function App() {
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(0);
   const [activeAgent, setActiveAgent] = useState(0);
+  const [activeAgentIndices, setActiveAgentIndices] = useState<number[]>([]);
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
+  const [missions, setMissions] = useState<AgentMission[]>([]);
+  const [verifications, setVerifications] = useState<VerificationResolution[]>([]);
+  const [conflicts, setConflicts] = useState<ConflictRecord[]>([]);
+  const [pendingApproval, setPendingApproval] = useState<{
+    planItems: AuditPlanItem[];
+    missingInfo: string[];
+    resolve: (decision: { approved: boolean; selectedIds: string[] }) => void;
+  } | null>(null);
   const [understanding, setUnderstanding] = useState<{
     facts: ProjectFacts;
     plan: string[];
@@ -179,7 +195,12 @@ export default function App() {
       setRunning(true);
       setProgress(0);
       setActiveAgent(0);
+      setActiveAgentIndices([]);
       setLogs([]);
+      setMissions([]);
+      setVerifications([]);
+      setConflicts([]);
+      setPendingApproval(null);
       setUnderstanding(null);
       setChatMessages([]);
       setSelectedFindingId(null);
@@ -190,30 +211,51 @@ export default function App() {
           sourceType: params.sourceType,
           virtualFiles: params.files,
           aiConsent: preferences.aiConsent && aiAvailable !== false,
+          auditMode: preferences.auditMode || 'autonomous',
           callbacks: {
-            onProgress: (pct, ag) => {
+            onProgress: (pct, ag, indices) => {
               setProgress(pct);
               setActiveAgent(ag);
+              setActiveAgentIndices(indices || []);
             },
             onLog: (entry) => {
               setLogs((prev) => [...prev, entry]);
             },
+            onMissionUpdate: (nextMissions) => {
+              setMissions(nextMissions);
+            },
+            onVerificationUpdate: (nextResolutions) => {
+              setVerifications(nextResolutions);
+            },
+            onConflictUpdate: (nextConflicts) => {
+              setConflicts(nextConflicts);
+            },
             onUnderstanding: (facts, plan, explanation) => {
               setUnderstanding({ facts, plan, explanation });
             },
+            onPlanApprovalRequired: ({ planItems, missingInfo }) =>
+              new Promise((resolve) => {
+                setPendingApproval({ planItems, missingInfo, resolve });
+              }),
           },
         });
         setAudit(result);
         setHistory(loadAuditHistory());
         showToast(`Audit terminé : ${result.findings.length} constat(s).`);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Erreur inattendue.';
-        showToast(`L’analyse a échoué : ${msg}`);
+        if (err instanceof AuditCancelledError) {
+          showToast('Audit annulé avant les investigations approfondies.');
+        } else {
+          const msg = err instanceof Error ? err.message : 'Erreur inattendue.';
+          showToast(`L’analyse a échoué : ${msg}`);
+        }
       } finally {
+        setPendingApproval(null);
+        setActiveAgentIndices([]);
         setRunning(false);
       }
     },
-    [running, navigate, preferences.aiConsent, aiAvailable, showToast],
+    [running, navigate, preferences.aiConsent, preferences.auditMode, aiAvailable, showToast],
   );
 
   const handleRunSample = useCallback(() => {
@@ -326,6 +368,13 @@ export default function App() {
             recommandation: f.r,
             agent: f.ag,
           })),
+          verifications: (audit.verifications || []).slice(0, 15).map((v) => ({
+            de: v.fromAgent,
+            vers: v.toAgent,
+            cible: v.targetFile,
+            resultat: v.outcome,
+            resume: v.summary,
+          })),
         };
 
         const resp = await fetch('/api/ai/chat', {
@@ -408,11 +457,26 @@ export default function App() {
             running={running}
             progress={progress}
             activeAgent={activeAgent}
+            activeAgentIndices={activeAgentIndices}
             logs={logs}
+            missions={missions}
+            verifications={verifications}
+            conflicts={conflicts}
+            pendingApproval={pendingApproval}
             understanding={understanding}
             lastAudit={audit}
             aiConsent={preferences.aiConsent}
+            auditMode={(preferences.auditMode || 'autonomous') as AuditMode}
             onToggleAiConsent={(val) => updatePreferences({ aiConsent: val })}
+            onChangeAuditMode={(mode) => updatePreferences({ auditMode: mode })}
+            onApprovePlan={(selectedIds) => {
+              pendingApproval?.resolve({ approved: true, selectedIds });
+              setPendingApproval(null);
+            }}
+            onCancelPlan={() => {
+              pendingApproval?.resolve({ approved: false, selectedIds: [] });
+              setPendingApproval(null);
+            }}
             onStartAudit={handleStartAudit}
             onRunSample={handleRunSample}
             onOpenResults={() => navigate('res')}

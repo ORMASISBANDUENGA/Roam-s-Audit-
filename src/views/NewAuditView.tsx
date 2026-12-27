@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import {
   ArrowRight,
@@ -9,11 +9,16 @@ import {
   Play,
   Upload,
 } from 'lucide-react';
-import { AGENTS } from '../lib/dossierData';
+import { AGENT_BY_ID, AGENT_REGISTRY } from '../lib/agents/registry';
 import type {
+  AgentMission,
   AuditLogEntry,
+  AuditMode,
+  AuditPlanItem,
   AuditResult,
+  ConflictRecord,
   ProjectFacts,
+  VerificationResolution,
   VirtualFile,
 } from '../types/audit';
 
@@ -21,7 +26,15 @@ interface NewAuditViewProps {
   running: boolean;
   progress: number;
   activeAgent: number;
+  activeAgentIndices: number[];
   logs: AuditLogEntry[];
+  missions: AgentMission[];
+  verifications: VerificationResolution[];
+  conflicts: ConflictRecord[];
+  pendingApproval: {
+    planItems: AuditPlanItem[];
+    missingInfo: string[];
+  } | null;
   understanding: {
     facts: ProjectFacts;
     plan: string[];
@@ -29,7 +42,11 @@ interface NewAuditViewProps {
   } | null;
   lastAudit: AuditResult | null;
   aiConsent: boolean;
+  auditMode: AuditMode;
   onToggleAiConsent: (val: boolean) => void;
+  onChangeAuditMode: (mode: AuditMode) => void;
+  onApprovePlan: (selectedIds: string[]) => void;
+  onCancelPlan: () => void;
   onStartAudit: (params: {
     projectName: string;
     sourceType: AuditResult['sourceType'];
@@ -61,11 +78,20 @@ export function NewAuditView({
   running,
   progress,
   activeAgent,
+  activeAgentIndices,
   logs,
+  missions,
+  verifications,
+  conflicts,
+  pendingApproval,
   understanding,
   lastAudit,
   aiConsent,
+  auditMode,
   onToggleAiConsent,
+  onChangeAuditMode,
+  onApprovePlan,
+  onCancelPlan,
   onStartAudit,
   onRunSample,
   onOpenResults,
@@ -82,6 +108,16 @@ export function NewAuditView({
 
   const [selectedAgent, setSelectedAgent] = useState<number>(0);
   const [openRep, setOpenRep] = useState<Record<string, boolean>>({ fn: true });
+  const [consoleTab, setConsoleTab] = useState<'logs' | 'verifications' | 'conflicts'>('logs');
+  const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (pendingApproval) {
+      setSelectedPlanIds(
+        pendingApproval.planItems.filter((p) => p.enabled).map((p) => p.id),
+      );
+    }
+  }, [pendingApproval]);
 
   const zipInputRef = useRef<HTMLInputElement | null>(null);
   const dirInputRef = useRef<HTMLInputElement | null>(null);
@@ -217,8 +253,18 @@ export function NewAuditView({
     });
   };
 
-  const currentAgentMeta = AGENTS[selectedAgent] || AGENTS[0];
+  const currentAgentMeta = AGENT_REGISTRY[selectedAgent] || AGENT_REGISTRY[0];
   const currentAgentLogs = logs.filter((l) => l.agentIndex === selectedAgent);
+  const currentAgentMission = [...missions]
+    .reverse()
+    .find((m) => m.agentId === currentAgentMeta.id);
+
+  const togglePlanItem = (id: string, required: boolean) => {
+    if (required) return;
+    setSelectedPlanIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
 
   return (
     <section className="view-enter mx-auto max-w-[1280px] px-5 py-10 sm:px-6">
@@ -339,33 +385,54 @@ export function NewAuditView({
             )}
           </div>
 
-          <label className="flex cursor-pointer items-start gap-2.5 text-xs text-[var(--muted)] lg:col-span-4">
-            <input
-              type="checkbox"
-              checked={aiConsent}
-              onChange={(e) => onToggleAiConsent(e.target.checked)}
-              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
-            />
-            <span>
-              <strong className="font-semibold text-[var(--text)]">
-                Synthèse IA activée
-              </strong>{' '}
-              — autorise l’envoi de faits structurés (sans secrets en clair) à l’agent IA serveur.
-            </span>
-          </label>
+          <div className="space-y-3 lg:col-span-4">
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs text-[var(--muted)]">
+              <input
+                type="checkbox"
+                checked={aiConsent}
+                onChange={(e) => onToggleAiConsent(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+              />
+              <span>
+                <strong className="font-semibold text-[var(--text)]">
+                  Synthèse IA activée
+                </strong>{' '}
+                — autorise l’envoi de faits structurés (secrets masqués) à l’agent IA serveur.
+              </span>
+            </label>
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <label htmlFor="audit-mode" className="text-[var(--muted)]">
+                Mode d’orchestration
+              </label>
+              <select
+                id="audit-mode"
+                value={auditMode}
+                disabled={running}
+                onChange={(e) => onChangeAuditMode(e.target.value as AuditMode)}
+                className="rounded-md border border-[var(--line)] bg-[var(--surface-2)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text)] disabled:opacity-50"
+              >
+                <option value="autonomous">Autonome</option>
+                <option value="hybrid">Hybride (valider le plan)</option>
+              </select>
+            </div>
+          </div>
         </div>
       </div>
 
       {/* Progress Bar */}
       <div className="mt-6">
-        <div className="flex items-center justify-between text-xs text-[var(--muted)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
           <span>
             Orchestrateur :{' '}
-            {running
-              ? `agent actif — ${AGENTS[Math.min(activeAgent, 5)].name} (${Math.min(activeAgent + 1, 6)}/6)`
-              : progress === 100
-                ? 'audit terminé'
-                : 'en attente d’un projet'}
+            {pendingApproval
+              ? 'en attente de validation du plan (mode hybride)'
+              : running
+                ? activeAgentIndices.length > 1
+                  ? `exécution parallèle (${activeAgentIndices.map((i) => AGENT_REGISTRY[i]?.shortName).filter(Boolean).join(', ')})`
+                  : `agent actif — ${AGENT_REGISTRY[Math.min(activeAgent, 5)].name} (${Math.min(activeAgent + 1, 6)}/6)`
+                : progress === 100
+                  ? 'audit terminé'
+                  : 'en attente d’un projet'}
           </span>
           <span className="font-mono tabular-nums">{progress} %</span>
         </div>
@@ -497,59 +564,243 @@ export function NewAuditView({
             })}
           </div>
 
-          {/* Audit Plan */}
+          {/* Audit Plan / Hybrid Control Gate */}
           <div className="mt-4 border-t border-[var(--line)] pt-4">
-            <h3 className="text-xs font-semibold text-[var(--muted)]">
-              Plan d’investigation adapté par l’orchestrateur
-            </h3>
-            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-[var(--text)]">
-              {understanding.plan.map((step, i) => (
-                <li key={i}>{step}</li>
-              ))}
-            </ul>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-xs font-semibold text-[var(--muted)]">
+                {pendingApproval
+                  ? 'Validation requise : plan d’investigation adapté par l’orchestrateur'
+                  : 'Plan d’investigation adapté par l’orchestrateur'}
+              </h3>
+              {pendingApproval && (
+                <span className="font-mono text-[11px] font-semibold text-[var(--accent)]">
+                  Mode hybride contrôlé
+                </span>
+              )}
+            </div>
+
+            {pendingApproval ? (
+              <div className="mt-3 space-y-3">
+                {pendingApproval.missingInfo.length > 0 && (
+                  <div className="rounded-lg border border-[var(--warn)]/40 bg-[var(--surface-2)] p-3 text-xs">
+                    <div className="font-semibold text-[var(--warn)]">
+                      Informations manquantes signalées avant investigation
+                    </div>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[var(--muted)]">
+                      {pendingApproval.missingInfo.map((info, idx) => (
+                        <li key={idx}>{info}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  {pendingApproval.planItems.map((item) => {
+                    const checked = item.required || selectedPlanIds.includes(item.id);
+                    const agent = AGENT_BY_ID[item.agentId];
+                    return (
+                      <label
+                        key={item.id}
+                        className={`flex items-start gap-3 rounded-lg border border-[var(--line)] bg-[var(--surface-2)] p-3 text-xs ${
+                          item.required ? 'opacity-90' : 'cursor-pointer hover:border-[var(--accent)]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={item.required}
+                          onChange={() => togglePlanItem(item.id, item.required)}
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-x-2 font-semibold text-[var(--text)]">
+                            <span className="font-mono text-[var(--accent)]">{agent.code}</span>
+                            <span>{item.title}</span>
+                            {item.required && (
+                              <span className="font-mono text-[11px] font-normal text-[var(--muted)]">
+                                (obligatoire)
+                              </span>
+                            )}
+                          </span>
+                          <span className="mt-0.5 block text-[var(--muted)]">{item.reason}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onApprovePlan(selectedPlanIds)}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-[#140a00] hover:opacity-90"
+                  >
+                    <span>Valider et lancer les investigations</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onCancelPlan}
+                    className="cursor-pointer rounded-lg border border-[var(--line)] bg-[var(--surface-2)] px-4 py-2 text-xs font-semibold text-[var(--text)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                  >
+                    Annuler
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-[var(--text)]">
+                {understanding.plan.map((step, i) => (
+                  <li key={i}>{step}</li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       )}
 
       {/* Orchestrator live console + clickable agent cards */}
       <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div
-          role="log"
-          aria-live="polite"
-          className="h-[390px] overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--term-bg)] p-4 font-mono text-xs leading-relaxed text-[var(--term-fg)] lg:col-span-7"
-        >
-          {logs.length === 0 ? (
-            <p className="text-[#a9987d]">En attente d’un projet à analyser…</p>
-          ) : (
-            logs.map((entry, idx) => (
-              <div
-                key={idx}
-                className={
-                  entry.level === 'e'
-                    ? 'text-[#ff7a5c]'
-                    : entry.level === 'w'
-                      ? 'text-[#ffd84a]'
-                      : entry.level === 'o'
-                        ? 'text-[#4ade80]'
-                        : 'text-[#d9cbb2]'
-                }
+        <div className="flex h-[430px] flex-col overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--term-bg)] lg:col-span-7">
+          <div className="flex items-center gap-1 border-b border-[var(--line)]/60 px-3 py-2 text-xs">
+            {[
+              { id: 'logs' as const, label: `Journal (${logs.length})` },
+              {
+                id: 'verifications' as const,
+                label: `Interactions (${verifications.length})`,
+              },
+              {
+                id: 'conflicts' as const,
+                label: `Arbitrages (${conflicts.length})`,
+              },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setConsoleTab(tab.id)}
+                className={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                  consoleTab === tab.id
+                    ? 'bg-[var(--accent)]/20 text-[var(--accent)]'
+                    : 'text-[#a9987d] hover:text-[#f5ede0]'
+                }`}
               >
-                <span className="mr-2 text-[#8f7e63] tabular-nums">[{entry.time}]</span>
-                <span>{entry.message}</span>
-              </div>
-            ))
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {consoleTab === 'logs' && (
+            <div
+              role="log"
+              aria-live="polite"
+              className="flex-1 overflow-y-auto p-4 font-mono text-xs leading-relaxed text-[var(--term-fg)]"
+            >
+              {logs.length === 0 ? (
+                <p className="text-[#a9987d]">En attente d’un projet à analyser…</p>
+              ) : (
+                logs.map((entry, idx) => (
+                  <div
+                    key={idx}
+                    className={
+                      entry.level === 'e'
+                        ? 'text-[#ff7a5c]'
+                        : entry.level === 'w'
+                          ? 'text-[#ffd84a]'
+                          : entry.level === 'o'
+                            ? 'text-[#4ade80]'
+                            : 'text-[#d9cbb2]'
+                    }
+                  >
+                    <span className="mr-2 text-[#8f7e63] tabular-nums">[{entry.time}]</span>
+                    <span>{entry.message}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {consoleTab === 'verifications' && (
+            <div className="flex-1 overflow-y-auto p-4 text-xs text-[var(--term-fg)]">
+              {verifications.length === 0 ? (
+                <p className="font-mono text-[#a9987d]">
+                  Aucune demande de vérification croisée émise pour le moment.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {verifications.map((vr) => {
+                    const outcomeClass =
+                      vr.outcome === 'CONTRADICTED'
+                        ? 'text-[#4ade80]'
+                        : vr.outcome === 'CONFIRMED'
+                          ? 'text-[#ffd84a]'
+                          : 'text-[#d9cbb2]';
+                    return (
+                      <div
+                        key={vr.requestId}
+                        className="border-b border-[#3a3022] pb-2.5 last:border-b-0"
+                      >
+                        <div className="flex flex-wrap items-center gap-x-2 font-mono text-[11px]">
+                          <span className="text-[var(--accent)]">{vr.requestId}</span>
+                          <span>
+                            {AGENT_BY_ID[vr.fromAgent].code} → {AGENT_BY_ID[vr.toAgent].code}
+                          </span>
+                          <span className={outcomeClass}>{vr.outcome}</span>
+                          <span className="text-[#8f7e63]">{vr.targetFile}</span>
+                        </div>
+                        <p className="mt-1 text-[#f2e8d5]">{vr.summary}</p>
+                        <p className="mt-0.5 font-mono text-[11px] text-[#a9987d]">
+                          {vr.evidenceNote}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {consoleTab === 'conflicts' && (
+            <div className="flex-1 overflow-y-auto p-4 text-xs text-[var(--term-fg)]">
+              {conflicts.length === 0 ? (
+                <p className="font-mono text-[#a9987d]">
+                  Aucun conflit ni doublon arbitré pour le moment.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {conflicts.map((cf) => (
+                    <div
+                      key={cf.id}
+                      className="border-b border-[#3a3022] pb-2.5 last:border-b-0"
+                    >
+                      <div className="flex flex-wrap items-center gap-x-2 font-mono text-[11px]">
+                        <span className="text-[var(--accent)]">{cf.id}</span>
+                        <span className="text-[#ffd84a]">{cf.type}</span>
+                        <span className="text-[#8f7e63]">{cf.target}</span>
+                      </div>
+                      <p className="mt-1 text-[#f2e8d5]">{cf.description}</p>
+                      <p className="mt-0.5 text-[#4ade80]">{cf.resolution}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </div>
 
         <div className="flex flex-col rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 lg:col-span-5">
           <div className="flex flex-col divide-y divide-[var(--line)]">
-            {AGENTS.map((ag) => {
+            {AGENT_REGISTRY.map((ag) => {
+              const mission = [...missions].reverse().find((m) => m.agentId === ag.id);
+              const isParallelActive = running && activeAgentIndices.includes(ag.index);
               const state =
-                activeAgent > ag.index
-                  ? 'done'
-                  : running && activeAgent === ag.index
-                    ? 'run'
-                    : 'idle';
+                mission?.status === 'skipped'
+                  ? 'skipped'
+                  : mission?.status === 'failed'
+                    ? 'failed'
+                    : mission?.status === 'completed'
+                      ? 'done'
+                      : isParallelActive || (running && activeAgent === ag.index)
+                        ? 'run'
+                        : 'idle';
               const isSelected = selectedAgent === ag.index;
               return (
                 <button
@@ -570,27 +821,49 @@ export function NewAuditView({
                         ? 'text-[var(--ok)]'
                         : state === 'run'
                           ? 'text-[var(--accent)]'
-                          : 'text-[var(--muted)]'
+                          : state === 'skipped'
+                            ? 'text-[var(--unknown)]'
+                            : state === 'failed'
+                              ? 'text-[var(--danger)]'
+                              : 'text-[var(--muted)]'
                     }`}
                   >
-                    {state === 'done' ? 'Terminé' : state === 'run' ? 'Actif' : 'En attente'}
+                    {state === 'done'
+                      ? mission?.durationMs !== undefined
+                        ? `Terminé (${mission.durationMs} ms)`
+                        : 'Terminé'
+                      : state === 'run'
+                        ? 'Actif'
+                        : state === 'skipped'
+                          ? 'Ignoré'
+                          : state === 'failed'
+                            ? 'Échec'
+                            : 'En attente'}
                   </span>
                 </button>
               );
             })}
           </div>
 
-          <div className="mt-4 flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface-2)] p-3 text-xs">
+          <div className="mt-4 flex-1 overflow-y-auto rounded-lg border border-[var(--line)] bg-[var(--surface-2)] p-3 text-xs">
             <div className="font-semibold text-[var(--text)]">{currentAgentMeta.name}</div>
             <p className="mt-1 leading-relaxed text-[var(--muted)]">
               {currentAgentMeta.mission}
             </p>
             <p className="mt-2 font-mono text-[11px] text-[var(--muted)]">
-              Découvertes : {currentAgentLogs.length} événement(s)
+              Outils réels : {currentAgentMeta.tools.map((t) => t.label).join(' · ')}
+            </p>
+            {currentAgentMission?.summary && (
+              <p className="mt-1.5 font-mono text-[11px] text-[var(--ok)]">
+                Mission : {currentAgentMission.summary}
+              </p>
+            )}
+            <p className="mt-1.5 text-[11px] text-[var(--muted)]">
+              Limite : {currentAgentMeta.limit}
             </p>
             {currentAgentLogs.length > 0 && (
-              <ul className="mt-1.5 max-h-24 list-disc space-y-1 overflow-y-auto pl-4 text-[11px] text-[var(--text)]">
-                {currentAgentLogs.slice(-4).map((l, i) => (
+              <ul className="mt-2 max-h-20 list-disc space-y-1 overflow-y-auto pl-4 text-[11px] text-[var(--text)]">
+                {currentAgentLogs.slice(-3).map((l, i) => (
                   <li key={i}>{l.message}</li>
                 ))}
               </ul>

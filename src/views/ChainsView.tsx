@@ -31,7 +31,7 @@ export function ChainsView({ audit, onSelectFinding, onNavigate }: ChainsViewPro
     );
   }
 
-  const chains = computeAttackChains(audit.findings);
+  const chains = computeAttackChains(audit.findings, audit.facts);
 
   return (
     <section className="view-enter mx-auto max-w-[1280px] px-5 py-10 sm:px-6">
@@ -65,6 +65,9 @@ export function ChainsView({ audit, onSelectFinding, onNavigate }: ChainsViewPro
                 </span>
               </div>
               <p className="mt-1.5 text-sm text-[var(--muted)]">{item.description}</p>
+              <p className="mt-1 font-mono text-xs text-[var(--accent)]">
+                Lien structurel : {item.linkReason}
+              </p>
 
               <div className="mt-4 flex flex-wrap items-center gap-3">
                 {item.chain.map((step, sIdx) => (

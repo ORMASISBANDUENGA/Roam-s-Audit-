@@ -1,75 +1,8 @@
-export interface AgentMeta {
-  index: number;
-  code: string;
-  name: string;
-  shortName: string;
-  mission: string;
-  output: string;
-  limit: string;
-}
+import { AGENT_REGISTRY, type AgentDefinition } from './agents/registry';
 
-export const AGENTS: AgentMeta[] = [
-  {
-    index: 0,
-    code: 'EX',
-    name: 'Exploration & inventaire',
-    shortName: 'Exploration',
-    mission:
-      'Identifier les langages, frameworks, points d’entrée et fichiers sensibles du projet.',
-    output: 'Inventaire technique structuré',
-    limit: 'Analyse statique locale bornée à 1 500 fichiers lisibles (300 Ko par fichier).',
-  },
-  {
-    index: 1,
-    code: 'AR',
-    name: 'Architecture & dépendances',
-    shortName: 'Architecture',
-    mission:
-      'Cartographier les modules, relations internes, fonctionnalités et vérifier les dépendances via OSV.dev.',
-    output: 'Cartographie, compréhension et avis SCA',
-    limit: 'Relations déduites des imports statiques ; le comportement en exécution n’est pas observé.',
-  },
-  {
-    index: 2,
-    code: 'SE',
-    name: 'Sécurité',
-    shortName: 'Sécurité',
-    mission:
-      'Détecter les secrets exposés, injections, faiblesses de contrôle d’accès, TLS et consignes cachées.',
-    output: 'Constats avec extraits et références CWE',
-    limit: 'Une alerte statique nécessite une vérification contextuelle avant confirmation définitive.',
-  },
-  {
-    index: 3,
-    code: 'QU',
-    name: 'Diagnostic & qualité',
-    shortName: 'Qualité',
-    mission:
-      'Repérer les exceptions silencieuses, fichiers trop longs, instructions de débogage et dettes visibles.',
-    output: 'Diagnostic de maintenabilité',
-    limit: 'Qualité de code et vulnérabilités de sécurité restent distinguées.',
-  },
-  {
-    index: 4,
-    code: 'TF',
-    name: 'Tests fonctionnels',
-    shortName: 'Tests',
-    mission:
-      'Inventorier les tests présents et comparer les fonctionnalités documentées au code source.',
-    output: 'Vérification documentaire',
-    limit: 'Aucun test du projet n’est exécuté automatiquement.',
-  },
-  {
-    index: 5,
-    code: 'SP',
-    name: 'Synthèse & preuves',
-    shortName: 'Synthèse',
-    mission:
-      'Dédoublonner les constats, appliquer les vérifications automatiques et attacher des preuves hachées SHA-256.',
-    output: 'Rapport consolidé et chaînes d’attaque',
-    limit: 'Les éléments non vérifiables restent explicitement classés probables ou inconnus.',
-  },
-];
+export type AgentMeta = AgentDefinition;
+
+export const AGENTS: readonly AgentDefinition[] = AGENT_REGISTRY;
 
 export const GUIDING_PRINCIPLES = [
   'Comprendre l’application avant de signaler des risques.',

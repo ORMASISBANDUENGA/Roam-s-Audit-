@@ -304,6 +304,40 @@ export function FindingDrawer({
             <dd className="mt-1 leading-relaxed text-[var(--muted)]">{finding.v}</dd>
           </div>
 
+          {finding.proposedTests && finding.proposedTests.length > 0 && (
+            <div className="border-t border-[var(--line)] pt-4">
+              <dt className="text-xs font-semibold text-[var(--muted)]">
+                Tests de vérification proposés ({finding.proposedTests.length} · non exécutés)
+              </dt>
+              <dd className="mt-2 space-y-2.5">
+                {finding.proposedTests.map((tc) => (
+                  <div
+                    key={tc.id}
+                    className="rounded-lg border border-[var(--line)] bg-[var(--surface-2)] p-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-x-2 font-mono text-[var(--text)]">
+                      <span className="font-semibold text-[var(--accent)]">{tc.id}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{tc.type}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-[var(--unknown)]">Non exécuté</span>
+                    </div>
+                    <p className="mt-1 font-semibold text-[var(--text)]">{tc.title}</p>
+                    <p className="mt-1 text-[var(--muted)]">{tc.objective}</p>
+                    <ol className="mt-1.5 list-decimal space-y-0.5 pl-4 text-[var(--muted)]">
+                      {tc.steps.map((st, idx) => (
+                        <li key={idx}>{st}</li>
+                      ))}
+                    </ol>
+                    <p className="mt-1.5 text-[11px] text-[var(--ok)]">
+                      Attendu : {tc.expectedResult}
+                    </p>
+                  </div>
+                ))}
+              </dd>
+            </div>
+          )}
+
           {/* Evidence hashes */}
           <div className="border-t border-[var(--line)] pt-4">
             <dt className="text-xs font-semibold text-[var(--muted)]">
