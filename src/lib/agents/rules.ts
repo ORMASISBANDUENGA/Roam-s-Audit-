@@ -30,13 +30,15 @@ export interface StaticRule {
   codeOnly?: boolean;
   includeMd?: boolean;
   scanComments?: boolean;
+  proofScope?: 'fact' | 'defect' | 'exploit';
 }
 
 /**
  * Hardened static detection rules.
  * Epistemological discipline:
- * - Rules that can match placeholders/docs start at 'P' (Probable) unless objectively verified.
- * - 'D' (Démontré) is strictly reserved for unambiguous executable configurations or verified signatures.
+ * - Rules that can match placeholders/docs or require dataflow confirmation start at 'P' (Probable).
+ * - 'D' (Démontré) is strictly reserved for unambiguous syntactic/configuration facts (proofScope: 'fact' | 'defect')
+ *   and never claims exploitability without dynamic proof.
  */
 export const STATIC_RULES: StaticRule[] = [
   {
@@ -66,11 +68,12 @@ export const STATIC_RULES: StaticRule[] = [
     ow: 'A07:2021',
     cv: 9.1,
     agentId: 'security',
-    re: /(AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|ghp_[A-Za-z0-9]{30,})/,
+    re: /(AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{22,}|xox[baprs]-[A-Za-z0-9-]{10,})/,
     cs: 'Accès direct non autorisé au service cloud, API ou dépôt associé.',
     r: 'Révoquer la clé exposée, émettre un nouvel identifiant et ajouter une détection pré-commit.',
-    v: 'Tester le rejet de l’ancienne clé après révocation.',
+    v: 'Tester le rejet de l’ancienne clé après révocation (la validité active n’est pas testée statiquement).',
     secret: true,
+    proofScope: 'fact',
   },
   {
     id: 'S3',
@@ -167,6 +170,7 @@ export const STATIC_RULES: StaticRule[] = [
     r: 'Réactiver la validation stricte des certificats TLS en production.',
     v: 'Tenter une connexion vers un certificat auto-signé non approuvé.',
     codeOnly: true,
+    proofScope: 'defect',
   },
   {
     id: 'S9',
@@ -280,6 +284,7 @@ export const STATIC_RULES: StaticRule[] = [
     r: 'Supprimer l’instruction debugger du code source.',
     v: 'Rechercher toutes les occurrences de « debugger » dans le projet.',
     codeOnly: true,
+    proofScope: 'fact',
   },
 ];
 
@@ -321,6 +326,13 @@ export function hasLocalRouterAuthGuard(
   return null;
 }
 
+/**
+ * Strict deterministic contradiction verifiers.
+ * ONLY rules whose non-exploitability is syntactically provable (constant string literal or explicit placeholder)
+ * are allowed to auto-downgrade a finding to ÉCARTÉ ('E').
+ * Note: S9 (admin routes with a middleware name) and S4 (SQL containing `$1` alongside concatenation/interpolation)
+ * are intentionally NOT auto-discarded here; they remain 'P' with contextual notes pending verification.
+ */
 export const CONTRADICTION_VERIFIERS: Record<
   string,
   (
@@ -329,13 +341,6 @@ export const CONTRADICTION_VERIFIERS: Record<
     rawContents: Record<string, string>,
   ) => string | null
 > = {
-  S9: (finding, strippedContents) => {
-    const content = strippedContents[finding.f] || '';
-    const localGuard = hasLocalRouterAuthGuard(content, finding.l || 1);
-    return localGuard
-      ? `${localGuard} Son efficacité effective reste à confirmer par un test dynamique.`
-      : null;
-  },
   S6: (finding) => {
     const line = finding.code[finding.hl] || '';
     if (/innerHTML\s*=\s*(["'`])[^"'`$+]*\1\s*;?\s*$/.test(line.trim())) {
@@ -361,13 +366,6 @@ export const CONTRADICTION_VERIFIERS: Record<
     const rawLine = (rawContents[finding.f] || '').split('\n')[(finding.l || 1) - 1] || '';
     if (isPlaceholderSecret(rawLine)) {
       return 'Le jeton correspond à un motif d’exemple / placeholder clairement identifié.';
-    }
-    return null;
-  },
-  S4: (finding) => {
-    const block = finding.code.join('\n');
-    if (/\$\d+/.test(block) && !/\+\s*\w/.test(finding.code[finding.hl] || '')) {
-      return 'La requête utilise des paramètres positionnels ($1, $2), réduisant le risque d’injection.';
     }
     return null;
   },
@@ -400,6 +398,7 @@ export function makeFinding(params: {
   code?: string[];
   hl?: number;
   rawLineForFingerprint?: string;
+  proofScope?: 'fact' | 'defect' | 'exploit';
 }): Finding {
   const safeCode = redactSnippetLines(params.code || [params.proof]);
   const agentName = AGENT_BY_ID[params.agentId].shortName;
@@ -435,5 +434,6 @@ export function makeFinding(params: {
     v: params.verification,
     ev: [],
     hist: [],
+    proofScope: params.proofScope ?? (params.q === 'D' ? 'fact' : 'defect'),
   };
 }

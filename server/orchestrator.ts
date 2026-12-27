@@ -88,26 +88,34 @@ const AGENT_BY_ID: Record<AgentId, BackendAgentDefinition> = BACKEND_AGENTS.redu
 );
 
 /**
- * Neutralizes delimiter closing tags to prevent prompt-injection breakout.
+ * Neutralizes delimiter tags to prevent prompt-injection breakout.
  */
-function neutralizeUntrustedText(text: string): string {
+export function neutralizeUntrustedText(text: string): string {
   return text
-    .replace(/<\/untrusted_project_data>/gi, '[balise-neutralisee]')
-    .replace(/<untrusted_project_data>/gi, '[balise-neutralisee]')
-    .replace(/<\/conversation_history>/gi, '[balise-neutralisee]');
+    .replace(/<\/?(?:untrusted_project_data|conversation_history|system|assistant)>/gi, '[balise-neutralisee]');
 }
 
 /**
  * Defensive server-side secret redaction before forwarding any snippet to the AI provider.
  */
-function redactSecretsDefensive(text: string): string {
+export function redactSecretsDefensive(text: string): string {
   return text
-    .replace(/(AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,})/g, (m) =>
-      `${m.slice(0, 4)}…[MASQUÉ]`,
+    .replace(
+      /(AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{22,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{8,})/g,
+      (m) => `${m.slice(0, 4)}…[MASQUÉ]`,
+    )
+    .replace(/(Bearer\s+)[A-Za-z0-9._\-+/=]{16,}/gi, '$1[JETON MASQUÉ]')
+    .replace(/(https?:\/\/)([^:\s/@]+):([^@\s/]+)@/gi, '$1[IDENTIFIANTS MASQUÉS]@')
+    .replace(
+      /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]+-----|$)/g,
+      '[CLÉ PRIVÉE MASQUÉE]',
     )
     .replace(
-      /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]+-----|$)/g,
-      '[CLÉ PRIVÉE MASQUÉE]',
+      /((?:api[_-]?key|jwt[_-]?secret|client[_-]?secret|access[_-]?token|secret|passwd|password|private[_-]?key)["']?\s*[:=]\s*["'])([^"'\n]{8,})(["'])/gi,
+      (_m, prefix: string, val: string, suffix: string) =>
+        /(example|placeholder|changeme|your[_-]|xxx|process\.env)/i.test(val)
+          ? `${prefix}${val}${suffix}`
+          : `${prefix}${val.slice(0, 2)}…[MASQUÉ]${suffix}`,
     );
 }
 
@@ -132,7 +140,7 @@ function sanitizeForPrompt(value: unknown, maxStringLen = 600): unknown {
 /**
  * Builds a valid, budget-safe JSON context for Agent 6 chat without breaking JSON mid-string.
  */
-function buildBoundedChatContext(raw: Record<string, unknown>): Record<string, unknown> {
+export function buildBoundedChatContext(raw: Record<string, unknown>): Record<string, unknown> {
   const sevWeight: Record<string, number> = {
     Critique: 0,
     'Élevée': 1,
@@ -187,7 +195,7 @@ function buildBoundedChatContext(raw: Record<string, unknown>): Record<string, u
 /**
  * Parses and strictly validates structured JSON remediation responses.
  */
-function parseRemediationJson(rawText: string): {
+export function parseRemediationJson(rawText: string): {
   explanation: string;
   diff: string;
   verificationSteps: string[];
@@ -212,15 +220,27 @@ function parseRemediationJson(rawText: string): {
   const obj = parsed as Record<string, unknown>;
   const explanation = typeof obj.explanation === 'string' ? obj.explanation.trim() : '';
   const diff = typeof obj.diff === 'string' ? obj.diff.trim() : '';
-  const regressionRisk = typeof obj.regressionRisk === 'string' ? obj.regressionRisk.trim() : '';
+  let regressionRisk = typeof obj.regressionRisk === 'string' ? obj.regressionRisk.trim() : '';
   const verificationSteps = Array.isArray(obj.verificationSteps)
     ? obj.verificationSteps
         .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
         .slice(0, 5)
     : [];
 
-  if (!explanation || !diff || verificationSteps.length === 0 || !regressionRisk) {
+  if (!explanation || diff.length < 4 || verificationSteps.length === 0 || !regressionRisk) {
     throw new Error('Réponse IA incomplète : champs requis manquants.');
+  }
+
+  // Flag suspicious dangerous constructs introduced in added lines of the proposed diff
+  const addedLines = diff
+    .split('\n')
+    .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
+    .join('\n');
+  const unsafeMatch = /\b(eval\s*\(|new\s+Function\s*\(|rejectUnauthorized\s*:\s*false|shell\s*:\s*true)/i.test(
+    addedLines || diff,
+  );
+  if (unsafeMatch) {
+    regressionRisk = `Alerte de sécurité sur le patch proposé (motif à risque détecté : révision manuelle impérative). ${regressionRisk}`;
   }
 
   return { explanation, diff, verificationSteps, regressionRisk };
@@ -250,6 +270,10 @@ export class AuditOrchestrator {
 
   isAiReady(): boolean {
     return this.provider.isConfigured();
+  }
+
+  getProviderStats() {
+    return this.provider.getStats();
   }
 
   async runUnderstanding(facts: Record<string, unknown>): Promise<OrchestratorTaskResult> {

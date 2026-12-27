@@ -61,7 +61,7 @@ export function HeroScene3D({ theme }: HeroScene3DProps) {
     const group = new THREE.Group();
     scene.add(group);
 
-    // Composite central geometry representing the Orchestrator & 7 specialized agents
+    // Composite central geometry representing the Orchestrator & 6 specialized agents
     const outerGeo = new THREE.IcosahedronGeometry(1.75, 1);
     const outerMat = new THREE.MeshBasicMaterial({
       color: 0xff6a13,

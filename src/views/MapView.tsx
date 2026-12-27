@@ -16,8 +16,12 @@ export function MapView({ audit, theme, onSelectFinding, onNavigate }: MapViewPr
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
   const graph = useMemo(() => {
-    if (!audit || audit.facts.edges.length === 0) return null;
-    const rawEdges = audit.facts.edges;
+    const rawEdges =
+      audit?.facts.resolvedEdges && audit.facts.resolvedEdges.length > 0
+        ? audit.facts.resolvedEdges
+        : audit?.facts.edges || [];
+    if (!audit || rawEdges.length === 0) return null;
+    const isResolved = Boolean(audit.facts.resolvedEdges && audit.facts.resolvedEdges.length > 0);
     const deg: Record<string, number> = {};
     rawEdges.forEach(([a, b]) => {
       deg[a] = (deg[a] || 0) + 1;
@@ -43,7 +47,7 @@ export function MapView({ audit, theme, onSelectFinding, onNavigate }: MapViewPr
       }
     });
 
-    // Reverse adjacency for transitive blast radius
+    // Reverse adjacency for transitive static blast radius
     const dependents: number[][] = names.map(() => []);
     edges.forEach(([from, to]) => {
       dependents[to].push(from);
@@ -66,8 +70,10 @@ export function MapView({ audit, theme, onSelectFinding, onNavigate }: MapViewPr
 
     const activeFindings = audit.findings.filter((f) => f.q !== 'E');
     const findingsByNode: Finding[][] = names.map((n) =>
-      activeFindings.filter(
-        (f) => f.f.split('/').pop()?.replace(/\.\w+$/, '') === n,
+      activeFindings.filter((f) =>
+        isResolved
+          ? f.f === n
+          : f.f.split('/').pop()?.replace(/\.\w+$/, '') === n,
       ),
     );
 
@@ -141,7 +147,7 @@ export function MapView({ audit, theme, onSelectFinding, onNavigate }: MapViewPr
         </h1>
         <p className="mt-1.5 text-sm text-[var(--muted)]">
           Glissez pour tourner, molette pour zoomer, cliquez une sphère pour inspecter son
-          rayon d’impact réel ({graph.nodes.length} modules · {graph.edges.length} liens).
+          rayon d’impact statique estimé ({graph.nodes.length} modules · {graph.edges.length} liens).
           Rouge : constat critique ou élevé · Orange : constat moyen ou faible · Or : aucun
           constat actif.
         </p>
@@ -162,12 +168,12 @@ export function MapView({ audit, theme, onSelectFinding, onNavigate }: MapViewPr
           {selected ? (
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h2 className="font-mono text-base font-bold text-[var(--text)]">
+                <div className="min-w-0">
+                  <h2 className="font-mono text-sm font-bold text-[var(--text)] break-all">
                     {selected.node.name}
                   </h2>
                   <p className="mt-0.5 text-xs text-[var(--muted)]">
-                    Rayon d’impact :{' '}
+                    Rayon d’impact statique estimé :{' '}
                     <span className="font-mono font-semibold text-[var(--accent)] tabular-nums">
                       {Math.round(selected.node.blast * 100)} %
                     </span>{' '}
@@ -225,10 +231,10 @@ export function MapView({ audit, theme, onSelectFinding, onNavigate }: MapViewPr
           ) : (
             <div>
               <h2 className="text-sm font-bold text-[var(--text)]">
-                Modules classés par rayon d’impact
+                Modules classés par rayon d’impact statique estimé
               </h2>
               <p className="mt-1 text-xs text-[var(--muted)]">
-                Calculé sur le graphe réel des dépendances relatives du projet.
+                Calculé sur le graphe statique des imports relatifs résolus du projet.
               </p>
               <div className="mt-3 divide-y divide-[var(--line)]">
                 {ranked.slice(0, 16).map((item) => (

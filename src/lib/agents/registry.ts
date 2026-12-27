@@ -19,6 +19,8 @@ export interface AgentDefinition {
   dependsOn: AgentId[];
   canRunInParallelWith: AgentId[];
   tools: AgentToolSpec[];
+  successCriteria: string;
+  escalationRules: string[];
 }
 
 /**
@@ -46,6 +48,11 @@ export const AGENT_REGISTRY: readonly AgentDefinition[] = [
       { id: 'sha256_hasher', label: 'Calcul d’empreintes SHA-256', runtime: 'client' },
       { id: 'sensitive_file_scan', label: 'Détection .env / .gitignore', runtime: 'client' },
     ],
+    successCriteria: 'Tous les fichiers lisibles inventoriés, hachés (SHA-256) et manifestes recensés.',
+    escalationRules: [
+      'Signaler les fichiers non téléchargés, volumineux (> 300 Ko) ou au-delà du plafond de lecture.',
+      'Signaler tout fichier .env ou absence de .gitignore à la Synthèse.',
+    ],
   },
   {
     index: 1,
@@ -68,6 +75,11 @@ export const AGENT_REGISTRY: readonly AgentDefinition[] = [
       { id: 'osv_sca', label: 'Passerelle SCA OSV.dev', runtime: 'server_proxy' },
       { id: 'ai_understanding', label: 'Synthèse fonctionnelle IA (optionnelle)', runtime: 'server_ai' },
     ],
+    successCriteria: 'Graphe d’imports résolu, cycles identifiés, OSV.dev interrogé (ou erreur tracée) et plan généré.',
+    escalationRules: [
+      'Escalader vers Sécurité lorsqu’un module client importe directement un module serveur.',
+      'Signaler les dépendances issues de plages sémantiques sans lockfile.',
+    ],
   },
   {
     index: 2,
@@ -89,6 +101,12 @@ export const AGENT_REGISTRY: readonly AgentDefinition[] = [
       { id: 'router_guard_check', label: 'Vérification des gardes d’accès', runtime: 'client' },
       { id: 'ai_remediation', label: 'Proposition de correctif IA (à la demande)', runtime: 'server_ai' },
     ],
+    successCriteria: 'Règles S1–S13 évaluées hors commentaires, secrets masqués et demandes croisées émises.',
+    escalationRules: [
+      'Demander à Architecture de vérifier les middlewares amont pour chaque route S9.',
+      'Demander à Exploration si un secret potentiel (S1/S2) se trouve dans un fichier d’exemple ou actif.',
+      'Ne jamais conclure à l’absence de faille sur simple absence de correspondance regex.',
+    ],
   },
   {
     index: 3,
@@ -109,6 +127,10 @@ export const AGENT_REGISTRY: readonly AgentDefinition[] = [
       { id: 'function_length', label: 'Détection de fonctions longues (Q5)', runtime: 'client' },
       { id: 'block_duplication', label: 'Détection de duplications (Q6)', runtime: 'client' },
     ],
+    successCriteria: 'Métriques Q1–Q6 calculées sans confondre observation factuelle et faille exploitable.',
+    escalationRules: [
+      'Escalader vers Sécurité toute exception silencieuse (Q1) dans un fichier sensible.',
+    ],
   },
   {
     index: 4,
@@ -128,6 +150,11 @@ export const AGENT_REGISTRY: readonly AgentDefinition[] = [
       { id: 'test_inventory', label: 'Inventaire et mapping tests ↔ modules', runtime: 'client' },
       { id: 'readme_cross_check', label: 'Comparaison README ↔ code', runtime: 'client' },
       { id: 'test_case_proposer', label: 'Générateur de scénarios de vérification', runtime: 'client' },
+    ],
+    successCriteria: 'Tests existants indexés, écarts README formulés comme hypothèses et tests proposés marqués non exécutés.',
+    escalationRules: [
+      'Signaler explicitement l’absence d’exécution dynamique / sandbox.',
+      'Traiter les divergences README ↔ code comme hypothèses documentaires (INCONNU).',
     ],
   },
   {
@@ -150,6 +177,11 @@ export const AGENT_REGISTRY: readonly AgentDefinition[] = [
       { id: 'evidence_hasher', label: 'Preuves horodatées SHA-256', runtime: 'client' },
       { id: 'chain_correlator', label: 'Corrélation structurelle de chaînes', runtime: 'client' },
       { id: 'ai_chat', label: 'Conversation ancrée sur le rapport', runtime: 'server_ai' },
+    ],
+    successCriteria: 'Doublons fusionnés, preuves dotées de SHA-256 fichier+extrait et aucune suppression abusive sans preuve.',
+    escalationRules: [
+      'Ne jamais écarter automatiquement une route admin (S9) sur simple nom de middleware.',
+      'Conserver toute contradiction ou note contextuelle dans l’historique des décisions.',
     ],
   },
 ];

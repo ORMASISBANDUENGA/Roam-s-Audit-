@@ -10,7 +10,7 @@ import { SEVERITY_RANK } from '../../types/audit';
 import { ATTACK_CHAIN_PATTERNS } from '../dossierData';
 import type { AgentEnvelope, AuditBlackboard } from './blackboard';
 import { fnvHash, shortFileLabel, sha256 } from './codeUtils';
-import { CONTRADICTION_VERIFIERS, makeFinding } from './rules';
+import { CONTRADICTION_VERIFIERS, hasLocalRouterAuthGuard, makeFinding } from './rules';
 import { buildProposedTests } from './testsAgent';
 
 export function buildCoverage(params: {
@@ -23,62 +23,102 @@ export function buildCoverage(params: {
   hasDbSchema: boolean;
   verificationsCount?: number;
   testFilesCount?: number;
+  notFetchedCount?: number;
+  osvRangeCount?: number;
 }): { items: CoverageItem[]; score: number } {
-  const fileRatio = params.allCount > 0 ? Math.min(1, params.readCount / params.allCount) : 0;
+  const effectiveTotal = params.allCount + (params.notFetchedCount || 0);
+  const fileRatio = effectiveTotal > 0 ? Math.min(1, params.readCount / effectiveTotal) : 0;
   const items: CoverageItem[] = [
     {
       label: 'Fichiers du projet lus',
       ratio: fileRatio,
-      detail: `${params.readCount}/${params.allCount} (${Math.round(fileRatio * 100)} %)`,
+      detail: `${params.readCount}/${effectiveTotal} (${Math.round(fileRatio * 100)} %)${params.notFetchedCount ? ` · ${params.notFetchedCount} non téléchargé(s)` : ''}`,
+      status: fileRatio >= 0.9 ? 'audited' : fileRatio > 0 ? 'audited' : 'unavailable',
+      weight: 3,
     },
     {
       label: 'Analyse statique (règles ROAM S1–S13, Q1–Q6)',
-      ratio: 1,
-      detail: 'Exécutée',
+      ratio: params.readCount > 0 ? 1 : 0,
+      detail: params.readCount > 0 ? 'Exécutée (heuristiques statiques)' : 'Aucun fichier analysé',
+      status: params.readCount > 0 ? 'audited' : 'unavailable',
+      weight: 2.5,
     },
     {
       label: 'Base de vulnérabilités OSV.dev (SCA)',
-      ratio: params.osvOk && params.osvQueried > 0 ? 1 : params.hasPkgJson ? 0.25 : 0,
+      ratio:
+        params.osvOk && params.osvQueried > 0
+          ? params.osvRangeCount
+            ? 0.75
+            : 1
+          : params.hasPkgJson
+            ? 0.15
+            : 0,
       detail:
         params.osvOk && params.osvQueried > 0
-          ? `${params.osvQueried} dépendance(s) vérifiée(s)`
+          ? `${params.osvQueried} dépendance(s) vérifiée(s)${params.osvRangeCount ? ` (${params.osvRangeCount} plage(s) de versions)` : ''}`
           : params.hasPkgJson
-            ? 'Indisponible (fallback local restreint)'
+            ? 'Indisponible (service non joignable)'
             : 'Aucun manifeste détecté',
+      status:
+        params.osvOk && params.osvQueried > 0
+          ? 'audited'
+          : params.hasPkgJson
+            ? 'unavailable'
+            : 'unavailable',
+      weight: 2,
     },
     {
       label: 'Vérifications croisées inter-agents',
-      ratio: params.verificationsCount && params.verificationsCount > 0 ? 1 : 0.5,
+      ratio: params.verificationsCount && params.verificationsCount > 0 ? 1 : 0,
       detail: params.verificationsCount
-        ? `${params.verificationsCount} vérification(s) résolue(s)`
-        : 'Aucune requise',
+        ? `${params.verificationsCount} vérification(s) enregistrée(s)`
+        : 'Aucune requise sur ce périmètre',
+      status: params.verificationsCount && params.verificationsCount > 0 ? 'audited' : 'not_executed',
+      weight: 1,
     },
     {
       label: 'Configuration de déploiement',
-      ratio: params.hasDeployConfig ? 1 : 0,
-      detail: params.hasDeployConfig ? 'Détectée' : 'Non fournie',
+      ratio: params.hasDeployConfig ? 0.3 : 0,
+      detail: params.hasDeployConfig
+        ? 'Détectée uniquement (audit infra non exécuté)'
+        : 'Non fournie',
+      status: params.hasDeployConfig ? 'detected_only' : 'unavailable',
+      weight: 0.75,
     },
     {
       label: 'Schéma de base de données',
-      ratio: params.hasDbSchema ? 1 : 0,
-      detail: params.hasDbSchema ? 'Détecté' : 'Non fourni',
+      ratio: params.hasDbSchema ? 0.3 : 0,
+      detail: params.hasDbSchema
+        ? 'Détecté uniquement (audit SQL/droits non exécuté)'
+        : 'Non fourni',
+      status: params.hasDbSchema ? 'detected_only' : 'unavailable',
+      weight: 0.75,
     },
     {
       label: 'Exécution des tests automatisés',
       ratio: 0,
       detail: params.testFilesCount
         ? `${params.testFilesCount} fichier(s) détecté(s), non exécuté(s)`
-        : 'Non exécutés',
+        : 'Non exécutés (pas de sandbox)',
+      status: 'not_executed',
+      weight: 1.5,
     },
     {
       label: 'Analyse dynamique (DAST)',
       ratio: 0,
-      detail: 'Non exécutée',
+      detail: 'Non exécutée (hors périmètre statique)',
+      status: 'not_executed',
+      weight: 1.5,
     },
   ];
-  const score = Math.round(
-    (items.reduce((acc, item) => acc + item.ratio, 0) / items.length) * 100,
-  );
+  const totalWeight = items.reduce((acc, item) => acc + (item.weight ?? 1), 0);
+  const score =
+    totalWeight > 0
+      ? Math.round(
+          (items.reduce((acc, item) => acc + item.ratio * (item.weight ?? 1), 0) / totalWeight) *
+            100,
+        )
+      : 0;
   return { items, score };
 }
 
@@ -425,34 +465,72 @@ export async function runSynthesisAgent(bb: AuditBlackboard): Promise<AgentEnvel
         author: 'Vérification auto',
       });
 
-      // If Architecture found an upstream auth guard for S9, downgrade/discard with trace!
+      // If Architecture found an upstream auth guard for S9, KEEP Probable ('P') and attach context note!
+      // The mere presence of a middleware name does not prove authentication or role enforcement works.
       if (
         item.ruleId === 'S9' &&
         res.kind === 'CHECK_UPSTREAM_AUTH' &&
         res.outcome === 'CONTRADICTED' &&
         item.q !== 'E'
       ) {
-        item.q = 'E';
-        item.ec = res.summary;
-        discardedCount += 1;
+        item.upstreamContextNote = res.summary;
+        item.hist.push({
+          s: item.q,
+          w: nowIso,
+          r: `Contrôle d’accès amont repéré : statut maintenu à PROBABLE tant qu’un test d’autorisation ou une revue humaine ne confirme pas son efficacité.`,
+          author: 'Vérification auto',
+        });
         bb.recordConflict({
-          type: 'CONTEXT_CONTRADICTION',
+          type: 'CONTEXT_NOTE',
           target: `${item.f}${item.l ? `:${item.l}` : ''}`,
           agentsInvolved: ['security', 'architecture'],
-          description: `Sécurité signale une route admin sans garde local ; Architecture trouve un middleware amont.`,
-          resolution: `Statut abaissé à ÉCARTÉ (contrôle amont détecté ; test dynamique recommandé).`,
-          finalCertainty: 'E',
+          description: `Sécurité signale une route admin sans garde explicite ; Architecture repère un middleware monté en amont.`,
+          resolution: `Statut maintenu à PROBABLE (la présence du middleware ne prouve pas le bon contrôle du rôle ; test proposé).`,
+          finalCertainty: item.q,
         });
       }
     }
 
-    // Evidence item with real SHA-256 hash
-    const hash = await sha256(item.code.join('\n') || item.p);
+    // Also inspect local router middleware for S9 purely as context note (NEVER auto-discard!)
+    if (item.ruleId === 'S9' && item.q !== 'E' && !item.upstreamContextNote) {
+      const localGuard = hasLocalRouterAuthGuard(bb.strippedContents[item.f] || '', item.l || 1);
+      if (localGuard) {
+        item.upstreamContextNote = `${localGuard} Efficacité à vérifier par test dynamique ou revue humaine.`;
+        item.hist.push({
+          s: item.q,
+          w: nowIso,
+          r: `Note contextuelle : ${localGuard} Statut maintenu à PROBABLE.`,
+          author: 'Vérification auto',
+        });
+        bb.recordConflict({
+          type: 'CONTEXT_NOTE',
+          target: `${item.f}${item.l ? `:${item.l}` : ''}`,
+          agentsInvolved: ['security', 'synthesis'],
+          description: `Un middleware au nom d’authentification est visible sur ${item.f}:${item.l || 1}.`,
+          resolution: `Statut maintenu à PROBABLE (vérification de rôle et de contournement requise).`,
+          finalCertainty: item.q,
+        });
+      }
+    }
+
+    // Evidence item with both full original file SHA-256 (when available) AND excerpt SHA-256
+    const snippetSha = await sha256(item.code.join('\n') || item.p);
+    const fullFileSha = item.f && item.f !== '—' ? bb.getReadOnlyFileHash(item.f) : undefined;
     const sources = item.mergedRuleIds?.length
       ? `Règles ${item.mergedRuleIds.join(' + ')} (moteur statique ROAM)`
       : item.ruleId === 'A5'
         ? 'API publique OSV.dev'
         : `Règle ${item.ruleId} (agent ${item.ag})`;
+    const lineStart = item.l ? Math.max(1, item.l - item.hl) : undefined;
+    const lineEnd = lineStart !== undefined ? lineStart + Math.max(0, item.code.length - 1) : undefined;
+    const collectionMethod =
+      item.ruleId === 'A5'
+        ? 'Requête SCA OSV.dev sur dépendances déclarées'
+        : item.ruleId === 'Y1' || item.ruleId === 'Y2'
+          ? 'Constat de couverture documentaire'
+          : item.ruleId.startsWith('Q') || item.ruleId.startsWith('A') || item.ruleId.startsWith('T')
+            ? 'Analyse structurelle / heuristique statique'
+            : 'Correspondance statique hors commentaires (caviardée)';
 
     item.ev.push({
       id: `EV-${fnvHash(item.id).toUpperCase()}`,
@@ -460,7 +538,12 @@ export async function runSynthesisAgent(bb: AuditBlackboard): Promise<AgentEnvel
       loc: item.f + (item.l ? `:${item.l}` : ''),
       nat: item.ruleId === 'A5' ? 'SCA (OSV)' : 'Statique',
       w: nowIso,
-      sha: hash,
+      sha: fullFileSha || snippetSha,
+      fileSha: fullFileSha,
+      snippetSha,
+      lineStart,
+      lineEnd,
+      collectionMethod,
     });
   }
 
@@ -502,6 +585,8 @@ export async function runSynthesisAgent(bb: AuditBlackboard): Promise<AgentEnvel
     hasDbSchema: bb.facts.hasDbSchema,
     verificationsCount: bb.verificationResolutions.length,
     testFilesCount: bb.testIndex.length,
+    notFetchedCount: bb.notFetchedCount,
+    osvRangeCount: bb.osvRangeCount,
   });
   bb.coverage = coverage;
   bb.coverageScore = coverageScore;

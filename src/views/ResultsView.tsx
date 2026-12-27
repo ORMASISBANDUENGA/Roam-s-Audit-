@@ -152,8 +152,10 @@ export function ResultsView({
             Résultats : {audit.projectName}
           </h1>
           <p className="mt-1.5 font-mono text-xs text-[var(--muted)] break-all">
-            Run #{audit.runId} · SHA-256 {audit.projectSha.slice(0, 16)}… ·{' '}
+            Run #{audit.runId} · SHA-256 {audit.projectSha.slice(0, 16)}…
+            {audit.commitSha ? ` · Arbre Git ${audit.commitSha.slice(0, 8)}` : ''} ·{' '}
             {audit.filesRead}/{audit.filesTotal} fichiers lus
+            {audit.sourceExcludedSummary ? ` (exclus : ${audit.sourceExcludedSummary})` : ''}
             {prevIds ? ` · ${resolvedSincePrev} résolu(s) depuis l’audit précédent` : ' · premier audit'}
           </p>
           <p className="mt-1 text-xs text-[var(--muted)]">{audit.engineMeta}</p>
@@ -220,22 +222,37 @@ export function ResultsView({
           />
         </div>
         <div className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
-          {audit.coverage.map((item) => (
-            <div key={item.label} className="flex items-start justify-between gap-2">
-              <span className="text-[var(--text)]">{item.label}</span>
-              <span
-                className={`shrink-0 font-mono ${
-                  item.ratio >= 1
-                    ? 'text-[var(--ok)]'
-                    : item.ratio > 0
-                      ? 'text-[var(--warn)]'
-                      : 'text-[var(--unknown)]'
-                }`}
-              >
-                {item.ratio >= 1 ? 'Fait' : item.ratio > 0 ? 'Partiel' : 'Non'}
-              </span>
-            </div>
-          ))}
+          {audit.coverage.map((item) => {
+            const st = item.status;
+            const label =
+              st === 'audited'
+                ? 'Audité'
+                : st === 'detected_only'
+                  ? 'Détecté seul'
+                  : st === 'not_executed'
+                    ? 'Non exécuté'
+                    : st === 'unavailable'
+                      ? 'Indisponible'
+                      : item.ratio >= 1
+                        ? 'Fait'
+                        : item.ratio > 0
+                          ? 'Partiel'
+                          : 'Non';
+            const cls =
+              st === 'audited'
+                ? item.ratio >= 0.9
+                  ? 'text-[var(--ok)]'
+                  : 'text-[var(--warn)]'
+                : st === 'detected_only'
+                  ? 'text-[var(--warn)]'
+                  : 'text-[var(--unknown)]';
+            return (
+              <div key={item.label} className="flex items-start justify-between gap-2" title={item.detail}>
+                <span className="text-[var(--text)]">{item.label}</span>
+                <span className={`shrink-0 font-mono ${cls}`}>{label}</span>
+              </div>
+            );
+          })}
         </div>
       </div>
 

@@ -51,6 +51,7 @@ interface NewAuditViewProps {
     projectName: string;
     sourceType: AuditResult['sourceType'];
     files: VirtualFile[];
+    commitSha?: string;
   }) => Promise<void>;
   onRunSample: () => void;
   onOpenResults: () => void;
@@ -122,38 +123,51 @@ export function NewAuditView({
   const zipInputRef = useRef<HTMLInputElement | null>(null);
   const dirInputRef = useRef<HTMLInputElement | null>(null);
 
+  const MAX_ZIP_BYTES = 50 * 1024 * 1024;
+  const MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024;
+  const MAX_IMPORT_FILES = 5000;
+
   const handleZipChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 100 * 1024 * 1024) {
-      onToast('Archive refusée : taille compressée supérieure à 100 Mo.');
+    if (file.size > MAX_ZIP_BYTES) {
+      onToast('Archive refusée : taille compressée supérieure à 50 Mo.');
       return;
     }
     try {
       const zip = await JSZip.loadAsync(file);
       const entries: VirtualFile[] = [];
-      let totalSize = 0;
       let rejectedPaths = 0;
+      let decodedBytes = 0;
 
+      const items: Array<{ relPath: string; obj: JSZip.JSZipObject }> = [];
       zip.forEach((relPath, obj) => {
         if (obj.dir) return;
         if (relPath.startsWith('/') || relPath.includes('\\') || /(^|\/)\.\.(\/|$)/.test(relPath)) {
           rejectedPaths++;
           return;
         }
-        const uncompressed =
-          ((obj as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize) || 0;
-        totalSize += uncompressed;
-        entries.push({
-          path: relPath,
-          size: uncompressed,
-          read: () => obj.async('string'),
-        });
+        items.push({ relPath, obj });
       });
 
-      if (entries.length > 20000 || totalSize > 400 * 1024 * 1024) {
-        onToast('Archive refusée : nombre de fichiers ou taille décompressée excessive.');
+      if (items.length > MAX_IMPORT_FILES) {
+        onToast(`Archive refusée : plus de ${MAX_IMPORT_FILES} fichiers.`);
         return;
+      }
+
+      for (const { relPath, obj } of items) {
+        entries.push({
+          path: relPath,
+          size: 0,
+          read: async () => {
+            const text = await obj.async('string');
+            decodedBytes += text.length;
+            if (decodedBytes > MAX_UNCOMPRESSED_BYTES) {
+              throw new Error('Limite de taille décompressée dépassée (200 Mo).');
+            }
+            return text;
+          },
+        });
       }
 
       const cleaned = stripRootDir(entries);
@@ -171,7 +185,17 @@ export function NewAuditView({
   const handleFolderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const list = e.target.files;
     if (!list || list.length === 0) return;
-    const raw: VirtualFile[] = [...list].map((f) => ({
+    const filesArr = [...list];
+    if (filesArr.length > MAX_IMPORT_FILES) {
+      onToast(`Dossier refusé : plus de ${MAX_IMPORT_FILES} fichiers.`);
+      return;
+    }
+    const totalSize = filesArr.reduce((acc, f) => acc + f.size, 0);
+    if (totalSize > MAX_UNCOMPRESSED_BYTES) {
+      onToast('Dossier refusé : taille totale supérieure à 200 Mo.');
+      return;
+    }
+    const raw: VirtualFile[] = filesArr.map((f) => ({
       path: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name,
       size: f.size,
       read: () => f.text(),
@@ -206,7 +230,9 @@ export function NewAuditView({
         error?: string;
         name?: string;
         ref?: string;
+        commitSha?: string;
         fetchedFiles?: number;
+        notFetchedCount?: number;
         totalFiles?: number;
         truncated?: boolean;
         allPaths?: Array<{ path: string; size: number }>;
@@ -220,19 +246,30 @@ export function NewAuditView({
       }
 
       const contentsMap = data.contents;
-      const vfiles: VirtualFile[] = data.allPaths.map((entry) => ({
-        path: entry.path,
-        size: contentsMap[entry.path] !== undefined ? entry.size : 300001,
-        read: async () => contentsMap[entry.path] ?? '',
-      }));
+      const vfiles: VirtualFile[] = data.allPaths.map((entry) => {
+        const fetched = Object.prototype.hasOwnProperty.call(contentsMap, entry.path);
+        return {
+          path: entry.path,
+          size: entry.size,
+          notFetched: !fetched,
+          skipReason: !fetched ? 'non téléchargé (limite réseau ou type non texte)' : undefined,
+          read: async () => contentsMap[entry.path] ?? '',
+        };
+      });
 
+      const notFetchedNote =
+        data.notFetchedCount && data.notFetchedCount > 0
+          ? ` · ${data.notFetchedCount} fichier(s) éligible(s) non téléchargé(s)`
+          : '';
+      const shaNote = data.commitSha ? ` · arbre ${data.commitSha.slice(0, 8)}` : '';
       setGithubStatus(
-        `${data.name} (branche ${data.ref}) : ${data.fetchedFiles} fichier(s) texte lus sur ${data.totalFiles}${data.truncated ? ' (arbre tronqué)' : ''}.`,
+        `${data.name} (branche ${data.ref}${shaNote}) : ${data.fetchedFiles} fichier(s) texte lus sur ${data.totalFiles}${notFetchedNote}${data.truncated ? ' (arbre tronqué)' : ''}.`,
       );
       await onStartAudit({
         projectName: data.name,
         sourceType: 'github',
         files: vfiles,
+        commitSha: data.commitSha,
       });
     } catch {
       setGithubStatus('Erreur réseau lors de la lecture du dépôt. Essayez d’importer un ZIP.');

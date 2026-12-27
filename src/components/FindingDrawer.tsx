@@ -276,9 +276,33 @@ export function FindingDrawer({
           </div>
 
           <div>
-            <dt className="text-xs font-semibold text-[var(--muted)]">Preuve et raisonnement</dt>
+            <dt className="text-xs font-semibold text-[var(--muted)]">
+              Preuve et raisonnement
+              {finding.proofScope && (
+                <span className="ml-2 font-mono font-normal text-[11px] text-[var(--muted)]">
+                  (portée :{' '}
+                  {finding.proofScope === 'fact'
+                    ? 'fait / motif observé'
+                    : finding.proofScope === 'exploit'
+                      ? 'exploitabilité prouvée'
+                      : 'défaut potentiel / config'}
+                  )
+                </span>
+              )}
+            </dt>
             <dd className="mt-1 leading-relaxed text-[var(--text)]">{finding.p}</dd>
           </div>
+
+          {finding.upstreamContextNote && (
+            <div className="rounded-lg border border-[var(--warn)]/40 bg-[var(--surface-2)] p-3">
+              <dt className="text-xs font-semibold text-[var(--warn)]">
+                Contexte de protection repéré (à vérifier dynamiquement)
+              </dt>
+              <dd className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
+                {finding.upstreamContextNote}
+              </dd>
+            </div>
+          )}
 
           {finding.ec && (
             <div className="rounded-lg border border-[var(--line)] bg-[var(--surface-2)] p-3">
@@ -357,11 +381,31 @@ export function FindingDrawer({
                     <span className="text-[var(--muted)]">{ev.src}</span>
                   </div>
                   <div className="mt-1 font-mono text-[11px] text-[var(--muted)] break-all">
-                    {ev.loc} · {ev.w.slice(0, 19).replace('T', ' ')}
+                    {ev.loc}
+                    {ev.lineStart && ev.lineEnd ? ` (l. ${ev.lineStart}–${ev.lineEnd})` : ''} ·{' '}
+                    {ev.w.slice(0, 19).replace('T', ' ')}
                   </div>
-                  <div className="mt-1 font-mono text-[11px] text-[var(--amber)] break-all">
-                    SHA-256 : {ev.sha}
-                  </div>
+                  {ev.collectionMethod && (
+                    <div className="mt-1 text-[11px] text-[var(--muted)]">
+                      Méthode : {ev.collectionMethod}
+                    </div>
+                  )}
+                  {ev.fileSha ? (
+                    <>
+                      <div className="mt-1 font-mono text-[11px] text-[var(--amber)] break-all">
+                        SHA-256 fichier : {ev.fileSha}
+                      </div>
+                      {ev.snippetSha && (
+                        <div className="mt-0.5 font-mono text-[11px] text-[var(--muted)] break-all">
+                          SHA-256 extrait : {ev.snippetSha}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="mt-1 font-mono text-[11px] text-[var(--amber)] break-all">
+                      SHA-256 extrait : {ev.snippetSha || ev.sha}
+                    </div>
+                  )}
                 </div>
               ))}
             </dd>

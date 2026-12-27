@@ -78,6 +78,8 @@ export class AuditBlackboard {
   fileHashes: Record<string, string> = {};
   oversizedCount = 0;
   skippedCount = 0;
+  notFetchedCount = 0;
+  commitSha?: string;
   envFiles: VirtualFile[] = [];
   hasGitignore = false;
   hasLockfile = false;
@@ -113,6 +115,7 @@ export class AuditBlackboard {
   osvQueried = 0;
   osvOk = false;
   osvError?: string;
+  osvRangeCount = 0;
 
   // Understanding & dynamic plan
   explanation = '';
@@ -138,6 +141,8 @@ export class AuditBlackboard {
   coverage: CoverageItem[] = [];
   coverageScore = 0;
   activeAgents: Set<AgentId> = new Set();
+  disabledAgents: Set<AgentId> = new Set();
+  failedAgents: Set<AgentId> = new Set();
 
   // Logs
   logs: AuditLogEntry[] = [];
@@ -248,6 +253,29 @@ export class AuditBlackboard {
 
   recordEnvelope(env: AgentEnvelope): void {
     this.envelopes[env.agentId] = env;
+  }
+
+  getReadOnlyFacts(): Readonly<ProjectFacts> {
+    return Object.freeze({
+      ...this.facts,
+      langages: Object.freeze({ ...this.facts.langages }),
+      deps: Object.freeze({ ...this.facts.deps }),
+      pyDeps: Object.freeze([...this.facts.pyDeps]),
+      pile: Object.freeze([...this.facts.pile]),
+      modules: Object.freeze([...this.facts.modules]),
+    }) as Readonly<ProjectFacts>;
+  }
+
+  getReadOnlyRawFindings(): readonly Readonly<Finding>[] {
+    return Object.freeze(this.rawFindings.map((f) => Object.freeze({ ...f })));
+  }
+
+  getReadOnlyFileHash(filePath: string): string | undefined {
+    return this.fileHashes[filePath];
+  }
+
+  getReadOnlyConflicts(): readonly Readonly<ConflictRecord>[] {
+    return Object.freeze(this.conflicts.map((c) => Object.freeze({ ...c })));
   }
 
   notifyUnderstanding(): void {

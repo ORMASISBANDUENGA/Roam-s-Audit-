@@ -190,6 +190,7 @@ export async function runQualityAgent(bb: AuditBlackboard): Promise<AgentEnvelop
           code: rawSlice,
           hl,
           rawLineForFingerprint: h.rawLines[h.lineIdx] || '',
+          proofScope: rule.proofScope,
         }),
       );
       findingsCount += 1;
@@ -244,6 +245,7 @@ export async function runQualityAgent(bb: AuditBlackboard): Promise<AgentEnvelop
         consequences: 'Relecture sécurité et maintenance plus difficiles.',
         recommendation: 'Découper le fichier en modules cohésifs à responsabilité unique.',
         verification: 'Mesurer le nombre de lignes après refactorisation.',
+        proofScope: 'fact',
       }),
     );
     findingsCount += 1;
@@ -274,6 +276,7 @@ export async function runQualityAgent(bb: AuditBlackboard): Promise<AgentEnvelop
         consequences: 'Signal de tâches inachevées pouvant masquer des contrôles manquants.',
         recommendation: 'Traiter les éléments critiques ou les suivre dans un gestionnaire de tickets.',
         verification: 'Rechercher TODO et FIXME dans le dépôt.',
+        proofScope: 'fact',
       }),
     );
     findingsCount += 1;
@@ -339,6 +342,7 @@ export async function runQualityAgent(bb: AuditBlackboard): Promise<AgentEnvelop
         verification: 'Comparer les deux blocs puis relancer le scan après factorisation.',
         code: [`${dup.preview}… (dupliqué avec ${dup.fileB}:${dup.lineB})`],
         hl: 0,
+        proofScope: 'fact',
       }),
     );
     findingsCount += 1;

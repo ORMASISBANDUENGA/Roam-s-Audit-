@@ -30,6 +30,11 @@ export interface EvidenceItem {
   nat: 'Statique' | 'Dynamique' | 'Documentaire' | 'SCA (OSV)';
   w: string;
   sha: string;
+  fileSha?: string;
+  snippetSha?: string;
+  lineStart?: number;
+  lineEnd?: number;
+  collectionMethod?: string;
 }
 
 export interface DecisionHistoryItem {
@@ -103,6 +108,7 @@ export interface VerificationRequest {
   targetLine?: number | null;
   findingId?: string;
   question: string;
+  round?: number;
 }
 
 export interface VerificationResolution {
@@ -115,6 +121,7 @@ export interface VerificationResolution {
   summary: string;
   evidenceNote: string;
   durationMs: number;
+  round?: number;
 }
 
 export interface ConflictRecord {
@@ -123,6 +130,7 @@ export interface ConflictRecord {
     | 'DUPLICATE_MERGE'
     | 'CATEGORY_PRECEDENCE'
     | 'CONTEXT_CONTRADICTION'
+    | 'CONTEXT_NOTE'
     | 'SECURITY_QUALITY_OVERLAP'
     | 'CERTAINTY_CAP';
   target: string;
@@ -172,6 +180,8 @@ export interface Finding {
   hist: DecisionHistoryItem[];
   remediation?: RemediationProposal;
   proposedTests?: ProposedTestCase[];
+  proofScope?: 'fact' | 'defect' | 'exploit';
+  upstreamContextNote?: string;
 }
 
 export interface ModuleCard {
@@ -215,12 +225,16 @@ export interface ProjectFacts {
   hasDeployConfig: boolean;
   hasDbSchema: boolean;
   hasPkgJson: boolean;
+  manifests?: Array<{ path: string; type: 'npm' | 'python' }>;
+  osvRangeCount?: number;
 }
 
 export interface CoverageItem {
   label: string;
   ratio: number; // 0..1
   detail: string;
+  status?: 'audited' | 'detected_only' | 'unavailable' | 'not_executed';
+  weight?: number;
 }
 
 export interface AuditLogEntry {
@@ -259,10 +273,14 @@ export interface AuditResult {
   sourceType: 'github' | 'zip' | 'folder' | 'sample';
   date: string;
   projectSha: string;
+  commitSha?: string;
   engineMeta: string;
   filesTotal: number;
   filesRead: number;
   filesSkipped: number;
+  notFetchedCount?: number;
+  sourceExcludedSummary?: string;
+  manifestsCount?: number;
   osvQueried: number;
   osvOk: boolean;
   osvError?: string;
@@ -304,6 +322,8 @@ export interface AuditHistorySummary {
 export interface VirtualFile {
   path: string;
   size: number;
+  notFetched?: boolean;
+  skipReason?: string;
   read: () => Promise<string>;
 }
 

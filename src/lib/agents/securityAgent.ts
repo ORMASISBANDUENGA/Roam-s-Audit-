@@ -85,6 +85,7 @@ export async function runSecurityAgent(bb: AuditBlackboard): Promise<AgentEnvelo
         code: rawSlice,
         hl,
         rawLineForFingerprint: h.rawLines[h.lineIdx] || '',
+        proofScope: rule.proofScope,
       });
       bb.addFinding(finding);
       findingsCount += 1;
@@ -216,9 +217,10 @@ export function resolveSecurityVerification(
       toAgent: 'security',
       targetFile: req.targetFile,
       kind: req.kind,
-      outcome: 'CONTRADICTED',
-      summary: `Aucune exposition de secret ni règle de sécurité déclenchée sur ${req.targetFile}.`,
-      evidenceNote: 'Module utilitaire apparemment exempt de logique sensible directe.',
+      outcome: 'INCONCLUSIVE',
+      summary: `Aucun motif statique de sécurité déclenché sur ${req.targetFile}.`,
+      evidenceNote:
+        'L’absence de correspondance regex ne constitue pas une preuve d’absence de vulnérabilité (revue logique et analyse de flux non exécutées).',
       durationMs: Math.round(performance.now() - start),
     };
   }

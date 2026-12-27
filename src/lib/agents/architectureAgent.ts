@@ -269,6 +269,7 @@ export async function runArchitectureAgent(bb: AuditBlackboard): Promise<AgentEn
         recommendation:
           'Extraire les types ou utilitaires partagés dans un module feuille sans dépendance inverse.',
         verification: 'Relancer la cartographie après extraction pour confirmer la disparition du cycle.',
+        proofScope: 'fact',
       }),
     );
     findingsCount += 1;
@@ -343,6 +344,7 @@ export async function runArchitectureAgent(bb: AuditBlackboard): Promise<AgentEn
         recommendation:
           'Générer et versionner le fichier de verrouillage correspondant au gestionnaire de paquets.',
         verification: 'Vérifier la présence du lockfile à la racine du projet.',
+        proofScope: 'fact',
       }),
     );
     findingsCount += 1;
@@ -371,6 +373,7 @@ export async function runArchitectureAgent(bb: AuditBlackboard): Promise<AgentEn
             consequences: 'Une mise à jour majeure ou compromise peut être tirée automatiquement.',
             recommendation: 'Épingler une plage sémantique précise et vérifier le lockfile.',
             verification: 'Inspecter la section dependencies de package.json.',
+            proofScope: 'fact',
           }),
         );
         findingsCount += 1;
@@ -382,9 +385,16 @@ export async function runArchitectureAgent(bb: AuditBlackboard): Promise<AgentEn
     ...depNames.map((name) => ({ ecosystem: 'npm' as const, name, version: bb.facts.deps[name] })),
     ...bb.facts.pyDeps.map((d) => ({ ecosystem: 'PyPI' as const, name: d.name, version: d.version })),
   ].slice(0, 100);
+  const rangeCount = osvDeps.filter((d) => /^[\^~><=]|x|\*/i.test(d.version.trim())).length;
+  bb.osvRangeCount = rangeCount;
+  bb.facts.osvRangeCount = rangeCount;
 
   if (osvDeps.length > 0) {
-    bb.emit('architecture', 't', `Interrogation de la base publique OSV.dev (${osvDeps.length} paquets)…`);
+    bb.emit(
+      'architecture',
+      't',
+      `Interrogation de la base publique OSV.dev (${osvDeps.length} paquets${rangeCount ? `, dont ${rangeCount} plage(s) de versions` : ''})…`,
+    );
     try {
       const resp = await fetch('/api/osv/query', {
         method: 'POST',
@@ -395,12 +405,14 @@ export async function runArchitectureAgent(bb: AuditBlackboard): Promise<AgentEn
         ok?: boolean;
         queried?: number;
         error?: string;
+        rangeVersions?: number;
         advisories?: Array<{
           id: string;
           cve: string | null;
           ecosystem: string;
           packageName: string;
           version: string;
+          versionIsRange?: boolean;
           summary: string;
           severity: string;
         }>;
@@ -408,6 +420,10 @@ export async function runArchitectureAgent(bb: AuditBlackboard): Promise<AgentEn
       if (resp.ok && json.ok) {
         bb.osvOk = true;
         bb.osvQueried = json.queried || osvDeps.length;
+        if (typeof json.rangeVersions === 'number') {
+          bb.osvRangeCount = json.rangeVersions;
+          bb.facts.osvRangeCount = json.rangeVersions;
+        }
         const advisories = json.advisories || [];
         advisories.forEach((adv) => {
           const sev: Severity =
@@ -419,6 +435,9 @@ export async function runArchitectureAgent(bb: AuditBlackboard): Promise<AgentEn
                   ? 'Faible'
                   : 'Moyenne';
           const label = adv.cve ? `${adv.cve} (${adv.id})` : adv.id;
+          const rangeNote = adv.versionIsRange
+            ? ' (version déduite d’une plage déclarée sans lockfile — à confirmer avec la version installée).'
+            : '';
           bb.addFinding(
             makeFinding({
               id: `A5:${adv.packageName}:${adv.id}`,
@@ -433,11 +452,11 @@ export async function runArchitectureAgent(bb: AuditBlackboard): Promise<AgentEn
               agentId: 'architecture',
               file: pkgFile?.path || 'requirements.txt',
               line: 1,
-              proof: `OSV.dev signale ${label} sur ${adv.packageName} ${adv.version} : ${adv.summary}`,
+              proof: `OSV.dev signale ${label} sur ${adv.packageName} ${adv.version} : ${adv.summary}${rangeNote}`,
               consequences:
                 'L’exploitabilité réelle dépend de l’usage effectif de la fonction vulnérable dans votre code.',
               recommendation: `Mettre à jour ${adv.packageName} vers une version corrigée puis relancer vos tests.`,
-              verification: `Consulter la fiche officielle OSV (${adv.id}) et vérifier les chemins d’appel.`,
+              verification: `Consulter la fiche officielle OSV (${adv.id}) et vérifier la version exacte dans le lockfile.`,
             }),
           );
           findingsCount += 1;

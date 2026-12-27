@@ -1,0 +1,1305 @@
+Réfléchi pendant 1m 37s
+
+### Audit technique approfondi — ROAM’S AUDIT
+
+Code source consultéCorrections nécessairesAucun fichier modifié
+
+Dépôt examiné : [ORMASISBANDUENGA/Roam-s-Audit-](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-?utm_source=chatgpt.com)
+
+Branche : `main`
+
+Version examinée : commit `a4d3d99` — 27 décembre 2026, 22:16 UTC.
+
+Je vais être exigeant dans cet audit, parce que ROAM’S AUDIT est ton TFC et que son ambition dépasse celle d'un simple scanner de vulnérabilités.
+
+L'objectif est de déterminer si le système peut réellement :
+
+* Comprendre un projet logiciel avant de l'évaluer.
+
+* Faire collaborer six agents spécialisés.
+
+* Identifier des problèmes avec des preuves vérifiables.
+
+* Vérifier les hypothèses d'un autre agent.
+
+* Distinguer un problème réel d'un faux positif.
+
+* Mesurer honnêtement ce qui a été examiné et ce qui ne l'a pas été.
+
+* Proposer des corrections sans toucher aux fichiers originaux.
+
+Important : cet audit repose sur la lecture du code source actuel. Je n'ai pas exécuté le projet, installé ses dépendances ou lancé sa compilation. Les problèmes ci-dessous sont donc des constats de revue statique, pas des résultats de tests d'exécution.
+
+### 1\. Résumé exécutif
+
+Voici mon évaluation globale.
+
+### Architecture prometteuse
+
+Évaluation qualitative de la maturité technique, pas une note de sécurité certifiée.
+
+Architecture multi-agents
+
+Bonne base
+
+Orchestration et partage des données
+
+Implémentés
+
+Analyse de sécurité
+
+Heuristique
+
+Fiabilité des preuves
+
+À renforcer
+
+Tests réels
+
+Absents
+
+Isolation d'exécution
+
+Absente
+
+Sécurité du serveur
+
+Insuffisante
+
+Persistance des audits
+
+Locale et limitée
+
+Base de données
+
+Non intégrée
+
+Mon constat principal :
+
+Le projet a franchi une étape importante dans son architecture, mais son moteur de décision et de vérification n'est pas encore suffisamment fiable pour être présenté comme un moteur d'audit logiciel complet.
+
+Je vois cinq chantiers prioritaires :
+
+* Fiabilité des preuves et décisions.
+
+* Sécurité du serveur.
+
+* Capacité réelle des six agents à collaborer.
+
+* Couverture et qualité des analyses.
+
+* Exécution isolée des tests.
+
+### 2\. Audit fichier par fichier
+
+### A. Configuration et démarrage
+
+### 1\. `package.json`
+
+[Consulter package.json](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/package.json?utm_source=chatgpt.com)
+
+Problèmes identifiés :
+
+* Le nom du projet est encore `react-example`.
+
+* La version est `0.0.0`.
+
+* La commande `start` utilise `node server.ts`, alors que le développement utilise `tsx server.ts`. Cela crée une dépendance au comportement de la version de Node utilisée pour exécuter directement TypeScript.
+
+* La commande `clean` utilise `rm -rf`, peu adaptée à une utilisation native sous Windows.
+
+* Aucun script de tests automatisés n'est défini.
+
+* La commande `lint` effectue uniquement une vérification TypeScript ; elle ne constitue pas un véritable lint ESLint.
+
+Corrections :
+
+* Renommer le projet proprement.
+
+* Uniformiser le mode de démarrage.
+
+* Ajouter ESLint et Prettier.
+
+* Ajouter Vitest pour les tests unitaires.
+
+* Ajouter des tests d'intégration du serveur.
+
+* Ajouter une commande de validation complète avant chaque livraison.
+
+Priorité P1
+
+### 2\. `.env.example`
+
+[Consulter .env.example](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/.env.example?utm_source=chatgpt.com)
+
+Deux variables seulement :
+
+* `GEMINI_API_KEY`
+
+* `APP_URL`
+
+Le problème n'est pas leur présence, mais l'absence d'une configuration plus complète pour les environnements, les limites d'appels IA, les journaux et les paramètres de sécurité.
+
+Il faudra aussi documenter les variables réellement utilisées par le serveur. Je ne recommande pas d'ajouter des variables simplement pour remplir le fichier.
+
+Priorité P2
+
+### 3\. `.gitignore`
+
+[Consulter .gitignore](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/.gitignore?utm_source=chatgpt.com)
+
+Bonne base : les fichiers `.env` sont ignorés et `.env.example` est conservé.
+
+À améliorer :
+
+* Ajouter les fichiers de rapports temporaires.
+
+* Ajouter les éventuels fichiers de cache.
+
+* Vérifier que les archives importées et les données de projets analysés ne sont jamais ajoutées accidentellement au dépôt.
+
+### 4\. `tsconfig.json`
+
+[Consulter tsconfig.json](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/tsconfig.json?utm_source=chatgpt.com)
+
+La compilation TypeScript est configurée, mais le mode strict n'est pas explicitement activé.
+
+Je recommande notamment :
+
+* `strict: true`
+
+* `noUnusedLocals: true`
+
+* `noUnusedParameters: true`
+
+* `noFallthroughCasesInSwitch: true`
+
+Il faudra vérifier les éventuelles erreurs introduites avant d'activer ces options.
+
+### 5\. `vite.config.ts`
+
+[Consulter vite.config.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/vite.config.ts?utm_source=chatgpt.com)
+
+La configuration est fonctionnelle dans son intention.
+
+Cependant, le plugin personnalisé copie `src/assets` dans `dist/src/assets`. Cette stratégie doit être vérifiée avec le build de production et les chemins réellement utilisés.
+
+Je recommande également de vérifier les configurations de développement et de production séparément.
+
+### B. Serveur et intelligence artificielle
+
+### 6\. `server.ts`
+
+[Consulter server.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/server.ts?utm_source=chatgpt.com)
+
+C'est l'un des fichiers les plus importants du projet.
+
+Il gère :
+
+* Le serveur Express.
+
+* La récupération GitHub.
+
+* La consultation OSV.dev.
+
+* Les requêtes IA.
+
+* Les propositions de correction.
+
+* Le service de l'application en production.
+
+Problèmes importants :
+
+1\. Absence de limitation de fréquence
+
+Les endpoints suivants ne disposent pas de mécanisme de rate limiting visible :
+
+* `/api/ai/explain`
+
+* `/api/ai/chat`
+
+* `/api/ai/remediate`
+
+* `/api/github/fetch`
+
+* `/api/osv/query`
+
+Un utilisateur ou un robot pourrait multiplier les requêtes et entraîner une consommation abusive des ressources ou des crédits IA.
+
+2\. Absence d'authentification serveur
+
+Les routes IA ne vérifient pas l'identité de l'utilisateur.
+
+Pour un prototype, cela peut être acceptable dans un environnement privé. Pour une plateforme publique, c'est une faiblesse importante.
+
+3\. Protection HTTP incomplète
+
+`x-powered-by` est désactivé, ce qui est positif, mais je ne vois pas de configuration complète des en-têtes de sécurité, notamment avec Helmet.
+
+4\. Récupération GitHub limitée
+
+Le serveur utilise :
+
+```ts
+.slice(0, 260)
+```
+
+Cela signifie que le proxy ne récupère que 260 fichiers candidats au maximum.
+
+Or le moteur d'exploration annonce une capacité de 1 500 fichiers.
+
+Il existe donc une différence entre les capacités annoncées et la capacité réelle de récupération GitHub.
+
+5\. Arbre Git tronqué
+
+Le serveur récupère l'arbre récursif GitHub, mais lorsqu'il est tronqué, il ne met pas en place de récupération complémentaire des sous-arbres.
+
+Une partie du dépôt peut ainsi être absente de l'analyse.
+
+6\. Analyse des versions OSV
+
+Le serveur extrait une version numérique à partir de la chaîne fournie.
+
+Par exemple, une dépendance déclarée avec `^4.17.1` peut être transformée en `4.17.1`.
+
+Mais cette version n'est pas nécessairement la version réellement installée.
+
+Il faut privilégier les lockfiles et les versions résolues.
+
+7\. Gestion des erreurs
+
+Les erreurs sont traitées, mais il manque une stratégie globale de journalisation structurée, de corrélation des requêtes et de gestion des erreurs inattendues.
+
+Priorité P0 — Sécurité du serveur
+
+### 7\. `server/aiProvider.ts`
+
+[Consulter aiProvider.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/server/aiProvider.ts?utm_source=chatgpt.com)
+
+Le projet utilise une interface `AiProviderAdapter`.
+
+C'est une bonne décision architecturale : elle permet de changer de fournisseur sans réécrire tous les agents.
+
+Mais actuellement :
+
+* Un seul fournisseur est réellement enregistré.
+
+* Gemini est le seul moteur actif.
+
+* Aucun mécanisme de basculement vers un autre fournisseur n'est opérationnel.
+
+* Il n'y a pas de stratégie explicite de reprise après erreur.
+
+* Les limites de consommation et de temps d'exécution ne sont pas suffisamment centralisées.
+
+Amélioration recommandée :
+
+Construire un gestionnaire de fournisseurs avec :
+
+* Fournisseur principal.
+
+* Fournisseur secondaire facultatif.
+
+* Gestion des délais d'attente.
+
+* Limites de consommation.
+
+* Contrôle des réponses.
+
+* Historique des appels et erreurs.
+
+* Possibilité de désactiver un fournisseur.
+
+Attention : je ne recommande pas de multiplier les API maintenant. Il faut d'abord fiabiliser l'interface existante.
+
+### 8\. `server/orchestrator.ts`
+
+[Consulter server/orchestrator.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/server/orchestrator.ts?utm_source=chatgpt.com)
+
+C'est le coordinateur des tâches IA côté serveur.
+
+Points positifs :
+
+* Séparation des instructions et des données du projet.
+
+* Neutralisation de certaines balises.
+
+* Masquage de plusieurs formats de secrets.
+
+* Limitation de la taille du contexte.
+
+* Validation du JSON retourné par Gemini.
+
+* Séparation des missions Architecture, Sécurité et Synthèse.
+
+Problèmes :
+
+* La fonction `redactSecretsDefensive()` ne reconnaît qu'un ensemble limité de formats de secrets.
+
+* Certains jetons modernes, identifiants personnalisés et secrets applicatifs peuvent passer à travers.
+
+* Le contrôle JSON ne valide pas suffisamment la qualité et la sécurité du contenu du patch.
+
+* Il n'existe pas de validation stricte du chemin de fichier cible, puisque les propositions de patch ne sont pas encore rattachées à un système de modification isolé.
+
+* Les questions envoyées par l'utilisateur doivent être clairement séparées des données du projet et encadrées dans les instructions IA.
+
+Le traitement des données non fiables est une bonne fondation, mais il doit être renforcé.
+
+Priorité P1
+
+### C. Le cœur du système multi-agents
+
+C'est la partie que je considère comme la plus stratégique pour ROAM’S AUDIT.
+
+### 9\. `src/lib/agents/registry.ts`
+
+[Consulter registry.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/lib/agents/registry.ts?utm_source=chatgpt.com)
+
+Ce fichier définit les six agents, leurs missions, leurs outils et leurs dépendances.
+
+C'est une bonne base.
+
+Cependant, trois éléments doivent évoluer :
+
+* Les missions sont décrites, mais les capacités des agents ne sont pas toutes suffisamment formalisées.
+
+* Les outils sont enregistrés comme des spécifications, mais il n'existe pas encore un système général de découverte et d'exécution des outils.
+
+* Les relations `canRunInParallelWith` sont déclarées, mais l'orchestrateur utilise surtout des étapes codées manuellement.
+
+Ce que je recommande :
+
+Chaque agent doit posséder :
+
+* Un objectif précis.
+
+* Une liste d'outils autorisés.
+
+* Des données d'entrée typées.
+
+* Un format de sortie normalisé.
+
+* Des critères de réussite.
+
+* Des limites d'intervention.
+
+* Des dépendances.
+
+* Des conditions d'escalade.
+
+* Un mécanisme de demande de vérification.
+
+* Un historique de ses décisions.
+
+### 10\. `src/lib/agents/orchestrator.ts`
+
+[Consulter orchestrator.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/lib/agents/orchestrator.ts?utm_source=chatgpt.com)
+
+C'est le moteur de coordination.
+
+Il possède déjà cinq étapes :
+
+* Exploration.
+
+* Architecture et compréhension.
+
+* Analyse parallèle.
+
+* Vérifications croisées.
+
+* Synthèse.
+
+L'exécution parallèle avec `Promise.all()` est une vraie amélioration.
+
+Mais voici les problèmes :
+
+Problème 1 — DAG partiellement dynamique
+
+Le projet annonce un orchestrateur DAG, mais l'exécution est principalement organisée dans des étapes codées manuellement.
+
+Un véritable moteur DAG devrait pouvoir déterminer les agents exécutables en fonction des dépendances, sans devoir modifier l'orchestrateur à chaque nouvel agent.
+
+Problème 2 — Échec global
+
+Si un seul des agents parallèles échoue, `Promise.all()` rejette l'ensemble de l'étape.
+
+Il faut éviter qu'une erreur de l'agent Qualité fasse perdre les résultats déjà obtenus par Sécurité et Tests.
+
+Je recommande `Promise.allSettled()` avec un statut individuel pour chaque mission.
+
+Problème 3 — Vérifications croisées incomplètes
+
+Le système ne réalise qu'une seule passe de vérification.
+
+Il faudrait pouvoir :
+
+* Recevoir une demande.
+
+* Examiner les preuves.
+
+* Demander une seconde vérification si nécessaire.
+
+* Détecter les désaccords.
+
+* Demander l'intervention humaine lorsque les preuves sont insuffisantes.
+
+Il faut toutefois imposer un nombre maximal de cycles pour éviter les boucles infinies.
+
+Problème 4 — Missions désactivées
+
+Le traitement `MISSING_DATA` est explicitement prévu pour certaines vérifications lorsque l'agent Tests est désactivé.
+
+Il faut généraliser cette gestion à tous les agents désactivés, sans laisser croire qu'une vérification a réellement été effectuée.
+
+Priorité P0
+
+### 11\. `src/lib/agents/blackboard.ts`
+
+[Consulter blackboard.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/lib/agents/blackboard.ts?utm_source=chatgpt.com)
+
+Le Blackboard est l'espace de partage des informations.
+
+Il conserve notamment :
+
+* Les fichiers.
+
+* Les faits techniques.
+
+* Les constats.
+
+* Les missions.
+
+* Les demandes de vérification.
+
+* Les contradictions.
+
+* Les journaux.
+
+* Les preuves.
+
+C'est une très bonne décision.
+
+Mais je recommande d'introduire une séparation plus forte entre :
+
+| Type de donnée       | Traitement recommandé                       |
+| -------------------- | ------------------------------------------- |
+| Fait observé         | Immuable après validation                   |
+| Hypothèse            | Révisable                                   |
+| Constat              | Identifiant stable                          |
+| Preuve               | Référence vérifiable                        |
+| Décision humaine     | Historique immuable                         |
+| Décision automatique | Traçable                                    |
+| Contradiction        | Conservée, jamais supprimée silencieusement |
+
+Aujourd'hui, les objets partagés restent largement modifiables.
+
+Un agent peut donc modifier un objet qui sera ensuite utilisé par la Synthèse. Il faut définir des règles de propriété et de validation des données.
+
+### 12\. `src/lib/agents/explorationAgent.ts`
+
+[Consulter explorationAgent.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/lib/agents/explorationAgent.ts?utm_source=chatgpt.com)
+
+L'agent Exploration réalise :
+
+* L'inventaire des fichiers.
+
+* La détection des langages.
+
+* L'identification des dépendances.
+
+* La recherche des points d'entrée.
+
+* L'identification des routes.
+
+* La recherche de fichiers sensibles.
+
+* Le calcul de certaines empreintes SHA-256.
+
+Problèmes précis :
+
+* Les empreintes individuelles sont calculées uniquement pour les 200 premiers fichiers lisibles.
+
+* Le moteur ne lit que les 1 500 premiers fichiers candidats.
+
+* Les monorepos avec plusieurs `package.json` ne sont pas correctement inventoriés : le moteur sélectionne essentiellement le manifeste le plus court.
+
+* L'analyse Python est limitée principalement à `requirements.txt`.
+
+* Les routes sont détectées avec des expressions régulières qui ne couvrent pas toutes les architectures.
+
+* Les configurations et dépendances dynamiques sont difficiles à identifier.
+
+Amélioration :
+
+L'agent doit produire un véritable inventaire hiérarchique :
+
+```text
+PROJET
+ ├── Frontend
+ │    ├── Modules
+ │    ├── Routes
+ │    └── Composants
+ ├── Backend
+ │    ├── Services
+ │    ├── API
+ │    └── Middlewares
+ ├── Base de données
+ │    ├── Tables
+ │    ├── Relations
+ │    └── Migrations
+ ├── Dépendances
+ └── Configurations
+```
+
+Il doit également signaler les éléments qu'il n'a pas pu identifier.
+
+### 13\. `src/lib/agents/architectureAgent.ts`
+
+[Consulter architectureAgent.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/lib/agents/architectureAgent.ts?utm_source=chatgpt.com)
+
+L'agent construit un graphe d'importations, recherche les cycles et identifie des relations entre modules.
+
+C'est intéressant.
+
+Mais son analyse repose principalement sur des motifs d'importation statiques.
+
+Problèmes :
+
+* Les alias TypeScript ne sont pas systématiquement résolus.
+
+* Les imports dynamiques ne sont pas correctement couverts.
+
+* Les dépendances injectées à l'exécution sont difficiles à reconnaître.
+
+* Les middlewares montés indirectement peuvent échapper à la détection.
+
+* Les relations entre modules peuvent être incomplètes.
+
+* Les versions déclarées des dépendances ne représentent pas toujours les versions réellement installées.
+
+Je recommande de compléter l'analyse par des analyseurs AST adaptés aux langages.
+
+Pour JavaScript et TypeScript, il faudra notamment étudier les possibilités offertes par TypeScript Compiler API et les analyseurs spécialisés.
+
+### 14\. `src/lib/agents/securityAgent.ts`
+
+[Consulter securityAgent.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/lib/agents/securityAgent.ts?utm_source=chatgpt.com)
+
+C'est l'agent qui doit devenir l'un des plus solides de la plateforme.
+
+Actuellement, il exécute les règles statiques S1 à S13.
+
+Limites :
+
+* Les règles reposent essentiellement sur des expressions régulières.
+
+* Les relations entre les entrées utilisateur et les fonctions sensibles ne sont pas analysées avec une véritable analyse de flux.
+
+* Les vulnérabilités réparties entre plusieurs fichiers sont difficiles à détecter.
+
+* Les contrôles d'accès complexes sont insuffisamment analysés.
+
+* Les résultats ne sont pas confrontés à des tests dynamiques.
+
+Un exemple :
+
+```ts
+const query = "SELECT * FROM users WHERE id = " + userId;
+```
+
+Une détection textuelle peut identifier le problème.
+
+Mais dans un autre cas :
+
+```ts
+const query = buildQuery(userId);
+database.execute(query);
+```
+
+Le moteur doit comprendre ce que fait `buildQuery()` et d'où provient `userId`.
+
+Une simple expression régulière ne suffit pas.
+
+Amélioration :
+
+Ajouter progressivement :
+
+* Semgrep.
+
+* Gitleaks.
+
+* Analyse AST.
+
+* Analyse de flux de données.
+
+* Vérification des contrôles d'accès.
+
+* Analyse des dépendances transitives.
+
+* Vérification des configurations.
+
+* Tests de sécurité isolés.
+
+Il ne faut pas remplacer les règles actuelles : elles doivent devenir une première couche de détection complétée par des outils spécialisés.
+
+### 15\. `src/lib/agents/qualityAgent.ts`
+
+[Consulter qualityAgent.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/lib/agents/qualityAgent.ts?utm_source=chatgpt.com)
+
+L'agent recherche notamment :
+
+* Les exceptions silencieuses.
+
+* Les fichiers trop longs.
+
+* Les fonctions trop longues.
+
+* Les duplications.
+
+* Les marqueurs TODO/FIXME.
+
+Problèmes :
+
+* Le comptage des accolades n'est pas une véritable analyse syntaxique.
+
+* Les fonctions utilisant des structures complexes peuvent être mal mesurées.
+
+* Une duplication de cinq lignes n'est pas nécessairement une duplication fonctionnelle.
+
+* Un fichier long n'est pas automatiquement de mauvaise qualité.
+
+* Un grand nombre de TODO ne signifie pas nécessairement qu'un projet est mal conçu.
+
+Le moteur doit distinguer un indicateur de maintenance d'un véritable défaut.
+
+Je recommande des mesures de complexité cyclomatique, de profondeur, de couplage, de cohésion et de duplication structurelle avec des outils adaptés.
+
+### 16\. `src/lib/agents/testsAgent.ts`
+
+[Consulter testsAgent.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/lib/agents/testsAgent.ts?utm_source=chatgpt.com)
+
+C'est actuellement l'une des principales limites de la plateforme.
+
+L'agent :
+
+* Recherche les fichiers de tests.
+
+* Associe des tests à certains modules.
+
+* Compare le README avec le code.
+
+* Propose des scénarios de vérification.
+
+Mais il n'exécute pas réellement les tests du projet soumis.
+
+Il faut ajouter un environnement d'exécution isolé capable de :
+
+* Identifier le gestionnaire de paquets.
+
+* Installer les dépendances autorisées.
+
+* Préparer un environnement temporaire.
+
+* Exécuter les tests autorisés.
+
+* Collecter les résultats.
+
+* Conserver les sorties comme preuves.
+
+* Détruire l'environnement après utilisation.
+
+Autre problème : le contrôle README utilise une comparaison de mots-clés. Une fonctionnalité peut être présente sans employer les mêmes mots que sa documentation.
+
+Il faut donc remplacer cette méthode par une vérification documentaire plus intelligente, qui propose des hypothèses sans transformer l'absence d'un mot en preuve d'absence d'une fonctionnalité.
+
+Priorité P0 — Fonctionnalités essentielles
+
+### 17\. `src/lib/agents/rules.ts`
+
+[Consulter rules.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/lib/agents/rules.ts?utm_source=chatgpt.com)
+
+Ce fichier contient le référentiel de détection et les mécanismes de contradiction.
+
+J'ai relevé un problème particulièrement important.
+
+La fonction `hasLocalRouterAuthGuard()` recherche certains noms de middlewares dans les appels `.use()`.
+
+C'est une bonne première vérification, mais elle ne démontre pas à elle seule que le contrôle d'accès fonctionne.
+
+Par exemple, un middleware peut être présent mais :
+
+* Mal configuré.
+
+* Mal exécuté.
+
+* Contournable.
+
+* Inadapté au rôle demandé.
+
+De même, `resolveSecurityVerification()` dans l'agent Sécurité peut déclarer une absence de risque lorsque certains motifs ne sont pas détectés.
+
+L'absence d'une correspondance regex n'est pas une preuve de sécurité.
+
+Autre problème : les règles S2, Q3, Q4 et Q6 peuvent marquer des éléments comme Démontrés alors que ce statut doit être clairement interprété comme la démonstration d'un fait technique, et non automatiquement celle d'un défaut exploitable.
+
+Je recommande de séparer trois notions :
+
+* Existence du motif.
+
+* Existence du défaut.
+
+* Exploitabilité du défaut.
+
+Cette séparation est fondamentale.
+
+### 18\. `src/lib/agents/codeUtils.ts`
+
+[Consulter codeUtils.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/lib/agents/codeUtils.ts?utm_source=chatgpt.com)
+
+Ce fichier regroupe les fonctions utilitaires :
+
+* Normalisation.
+
+* Empreintes.
+
+* Détection des fichiers.
+
+* Suppression des commentaires.
+
+* Masquage des secrets.
+
+* Résolution des chemins d'import.
+
+Il faut renforcer :
+
+* La normalisation des chemins.
+
+* La prise en charge des alias.
+
+* La détection de secrets modernes.
+
+* La robustesse du traitement des commentaires et chaînes multilignes.
+
+* La distinction entre fichiers applicatifs, exemples et fixtures.
+
+Je recommande également de remplacer progressivement les traitements syntaxiques sensibles par des parseurs adaptés aux langages.
+
+### 19\. `src/lib/agents/synthesisAgent.ts`
+
+[Consulter synthesisAgent.ts](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/lib/agents/synthesisAgent.ts?utm_source=chatgpt.com)
+
+C'est probablement le fichier qui mérite le plus de vigilance après l'orchestrateur.
+
+Il fusionne les constats, gère les contradictions, calcule la couverture et construit les preuves.
+
+Problème majeur n°1 : décision automatique trop forte
+
+Lorsqu'une vérification Architecture trouve un middleware amont pour une route signalée par S9, la Synthèse peut automatiquement classer le constat Écarté.
+
+Or, trouver un middleware ne démontre pas que ce middleware protège correctement la route.
+
+Il faudrait plutôt :
+
+* Conserver le constat comme Probable.
+
+* Ajouter la preuve du middleware.
+
+* Indiquer que l'efficacité reste à vérifier.
+
+* Proposer un test d'accès non autorisé.
+
+* Ne passer à Écarté qu'après une justification suffisante.
+
+Problème majeur n°2 : preuve SHA-256
+
+Actuellement, l'empreinte associée à une preuve est calculée à partir de l'extrait de code présenté, et non de l'intégralité du fichier source original.
+
+Cela permet de vérifier l'intégrité de l'extrait conservé, mais pas de prouver à lui seul que cet extrait correspond toujours à une ligne précise du dépôt d'origine.
+
+Il faut conserver :
+
+* L'identifiant du dépôt.
+
+* Le commit exact.
+
+* Le chemin du fichier.
+
+* La plage de lignes.
+
+* L'empreinte du fichier original.
+
+* L'extrait expurgé.
+
+* La méthode de collecte.
+
+Problème majeur n°3 : couverture
+
+La fonction `buildCoverage()` utilise une moyenne avec des pondérations identiques.
+
+Cela pose problème : détecter une configuration de déploiement ne signifie pas l'avoir auditée.
+
+De même, une base OSV accessible ne signifie pas que toutes les dépendances ont été correctement vérifiées.
+
+Il faut distinguer :
+
+* Présence d'une source.
+
+* Source effectivement lue.
+
+* Analyse effectuée.
+
+* Analyse réussie.
+
+* Résultat vérifié.
+
+Problème majeur n°4 : empreinte globale
+
+Le calcul de `projectSha` ne prend en compte que les 120 premiers fichiers lisibles.
+
+Une modification dans un fichier situé après cette limite peut donc ne pas changer l'empreinte globale du projet.
+
+Il faut calculer une empreinte canonique sur l'ensemble des fichiers effectivement inclus dans le périmètre, en documentant les exclusions.
+
+Priorité P0 — Intégrité des décisions et preuves
+
+### 3\. Les autres fichiers du moteur
+
+| Fichier          | Problème ou amélioration                                                                                                                                               |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| dossierData.ts   | Les chaînes d'attaque reposent sur des combinaisons prédéfinies, pas sur une analyse complète des chemins d'exploitation.                                              |
+| engine.ts        | Historique limité à 30 résumés locaux ; le rapport complet n'est pas restaurable après rechargement.                                                                   |
+| sampleProject.ts | Bon jeu de démonstration, mais les résultats doivent être vérifiés pour éviter que les exemples de fausses vulnérabilités soient considérés comme des preuves réelles. |
+| audit.ts         | Les types sont bien structurés, mais il manque une distinction plus complète entre preuve brute, preuve dérivée, décision et résultat d'exécution.                     |
+
+Un autre problème dans `engine.ts` : l'export SARIF construit les règles à partir de chaque constat. Plusieurs constats peuvent donc produire plusieurs entrées avec le même identifiant CWE. Il faut dédupliquer le référentiel des règles pour garantir un export SARIF propre.
+
+### 4\. Audit de l'interface utilisateur
+
+L'interface est déjà assez structurée. Cependant, certaines fonctionnalités présentées comme opérationnelles ne sont encore que des états locaux ou des visualisations.
+
+### 20\. `src/App.tsx`
+
+[Consulter App.tsx](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/App.tsx?utm_source=chatgpt.com)
+
+Ce fichier gère l'état général de l'application.
+
+Problèmes :
+
+* Un seul audit complet est conservé dans l'état React.
+
+* L'historique ne conserve que des résumés.
+
+* Après actualisation du navigateur, le rapport complet n'est pas restauré.
+
+* Les décisions humaines sont conservées dans l'état courant, sans persistance durable.
+
+* Les propositions de correction sont également perdues lors d'un rechargement.
+
+* La configuration initiale active le consentement IA par défaut (`aiConsent: true`).
+
+Je recommande de rendre le consentement explicite avant tout envoi de code à un fournisseur externe.
+
+Autre point : le mode par défaut est `autonomous`, alors que ton orientation de travail validée précédemment est le mode hybride. Il faut donc aligner le comportement initial de l'application avec cette décision.
+
+### 21\. `src/views/NewAuditView.tsx`
+
+[Consulter NewAuditView.tsx](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/views/NewAuditView.tsx?utm_source=chatgpt.com)
+
+Cette page permet :
+
+* L'importation ZIP.
+
+* La sélection d'un dossier.
+
+* La récupération GitHub.
+
+* Le choix des agents.
+
+* L'observation des journaux.
+
+* L'approbation du plan d'investigation.
+
+Problèmes :
+
+* Le contrôle ZIP utilise la propriété interne `_data` de JSZip pour obtenir la taille décompressée. Cette dépendance à une propriété interne est fragile.
+
+* Les limites de 100 Mo compressés et 400 Mo décompressés peuvent encore être trop élevées pour certains appareils.
+
+* La sélection d'un dossier n'a pas les mêmes limites explicites que l'importation ZIP.
+
+* L'importation GitHub est limitée à 260 fichiers candidats par le serveur.
+
+* Les fichiers non récupérés sont représentés par des tailles artificielles de 300001 octets pour les exclure de la lecture.
+
+* Le formulaire ne permet pas encore d'apporter toutes les sources complémentaires nécessaires à un audit approfondi.
+
+Il faudra prévoir une acquisition flexible avec, selon le projet :
+
+* Dépôt GitHub.
+
+* Archive ZIP.
+
+* Dossier.
+
+* Historique Git.
+
+* URL de l'application en fonctionnement.
+
+* Documentation API.
+
+* Informations de base de données.
+
+* Comptes de test par rôle.
+
+Ces sources doivent rester facultatives, sauf lorsqu'une vérification particulière en dépend.
+
+### 22\. `src/views/ResultsView.tsx`
+
+[Consulter ResultsView.tsx](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/views/ResultsView.tsx?utm_source=chatgpt.com)
+
+La page propose des filtres, des regroupements, des exports et un accès aux constats.
+
+C'est une bonne base.
+
+Améliorations nécessaires :
+
+* Ajouter la provenance complète de chaque constat.
+
+* Afficher les preuves brutes et dérivées séparément.
+
+* Montrer les limites de chaque vérification.
+
+* Distinguer clairement un test proposé d'un test exécuté.
+
+* Afficher le commit Git audité.
+
+* Ajouter le détail de la couverture par fichier et par module.
+
+* Permettre de retrouver les décisions humaines précédentes.
+
+### 23\. `src/views/DashboardView.tsx`
+
+[Consulter DashboardView.tsx](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/views/DashboardView.tsx?utm_source=chatgpt.com)
+
+Le tableau de bord affiche des indicateurs calculés à partir de l'historique local.
+
+Le problème principal est que l'historique ne permet pas de rouvrir un rapport complet.
+
+Il faut prévoir une véritable gestion des analyses :
+
+* Consultation d'un ancien rapport.
+
+* Comparaison de deux audits.
+
+* Évolution des vulnérabilités.
+
+* Suivi des corrections.
+
+* Historique des décisions.
+
+* Identification des fichiers modifiés entre deux versions.
+
+Les statistiques doivent être calculées à partir des données réelles et non générées aléatoirement.
+
+### 24\. `src/views/MapView.tsx`
+
+[Consulter MapView.tsx](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/views/MapView.tsx?utm_source=chatgpt.com)
+
+La cartographie est intéressante, mais elle comporte des limites :
+
+* Elle limite les nœuds à 120.
+
+* Elle utilise des noms courts de fichiers qui peuvent être identiques.
+
+* Le rayon d'impact est déduit des relations d'importation, pas d'une analyse réelle de propagation à l'exécution.
+
+Il faudra afficher les chemins complets et distinguer le rayon d'impact estimé du rayon d'impact démontré.
+
+### 25\. `src/views/ChainsView.tsx`
+
+[Consulter ChainsView.tsx](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-/blob/main/src/views/ChainsView.tsx?utm_source=chatgpt.com)
+
+Les chaînes d'attaque sont intéressantes, mais elles sont fondées sur des combinaisons de règles prédéfinies.
+
+Une chaîne doit également prendre en compte :
+
+* Le chemin réel des données.
+
+* Les contrôles d'accès.
+
+* Les conditions nécessaires à l'exploitation.
+
+* Les relations entre modules.
+
+* Les protections intermédiaires.
+
+Il faut éviter qu'une simple coexistence de deux constats produise un scénario d'attaque présenté comme crédible.
+
+### 5\. Audit des composants et de l'expérience utilisateur
+
+| Fichier               | Diagnostic                                                                                                                       |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Header.tsx            | Navigation fonctionnelle, mais aucun accès utilisateur ou compte.                                                                |
+| MenuDrawer.tsx        | Préférences locales uniquement ; pas de gestion de profil persistant.                                                            |
+| FindingDrawer.tsx     | Décisions et corrections non persistées durablement ; il faut également renforcer la validation des propositions IA.             |
+| DependencyGraph3D.tsx | Cartographie intéressante, mais la représentation 3D peut devenir coûteuse sur les appareils modestes.                           |
+| HeroScene3D.tsx       | Belle présentation, mais la description interne mentionne sept agents alors que six nœuds sont créés.                            |
+| HomeView.tsx          | Présentation claire, mais certaines formulations peuvent laisser penser que les tests et analyses dynamiques sont déjà réalisés. |
+| index.css             | Bonne base graphique ; renforcer le contraste et vérifier les animations sur appareils peu puissants.                            |
+| main.tsx              | Point d'entrée minimal, pas de problème architectural majeur identifié à la lecture.                                             |
+| index.html            | Métadonnées présentes ; vérifier les performances de chargement des polices externes.                                            |
+| metadata.json         | Configuration légère destinée à l'environnement AI Studio ; ne constitue pas une configuration complète de déploiement.          |
+
+### Un problème transversal de l'interface
+
+Le tableau de bord affiche bien les missions, les constats et les preuves.
+
+Mais il faut absolument éviter de confondre :
+
+* Agent actif.
+
+* Agent terminé.
+
+* Mission réussie.
+
+* Mission partiellement exécutée.
+
+* Mission échouée.
+
+* Vérification non effectuée.
+
+L'interface doit refléter fidèlement les statuts du moteur.
+
+### 6\. Les cinq faiblesses techniques les plus dangereuses
+
+Je veux maintenant isoler les problèmes qui pourraient réellement compromettre la crédibilité de ROAM’S AUDIT.
+
+P0
+
+1\. Décisions automatiques insuffisamment justifiées
+
+Un agent peut écarter une alerte à partir d'une vérification statique incomplète.
+
+Conséquence : un problème réel peut disparaître du rapport.
+
+P0
+
+2\. Absence de sandbox
+
+Les tests ne sont pas exécutés dans un environnement isolé.
+
+Conséquence : impossibilité de confirmer réellement le comportement du logiciel.
+
+P0
+
+3\. Protection insuffisante du serveur
+
+Les routes API ne possèdent pas les protections nécessaires à une exploitation publique.
+
+Conséquence : consommation abusive, appels IA non autorisés et exposition de ressources.
+
+P0
+
+4\. Traçabilité des preuves incomplète
+
+Les empreintes SHA-256 ne représentent pas systématiquement le fichier original complet.
+
+Conséquence : difficulté à reproduire et vérifier indépendamment les résultats.
+
+P0
+
+5\. Couverture potentiellement trompeuse
+
+Une source détectée ou un service accessible peut contribuer au score sans avoir été réellement audité.
+
+Conséquence : l'utilisateur peut croire que son projet a été davantage vérifié qu'il ne l'a été.
+
+### 7\. Ce qui manque encore à ROAM’S AUDIT
+
+Au-delà des problèmes dans les fichiers existants, voici les capacités importantes qui ne sont pas encore suffisamment développées.
+
+| Fonctionnalité                                          | État actuel       |
+| ------------------------------------------------------- | ----------------- |
+| Analyse du code source                                  | Partielle         |
+| Analyse de l'historique Git                             | Absente           |
+| Détection de secrets supprimés dans les anciens commits | Absente           |
+| Analyse des applications en fonctionnement              | Absente           |
+| Analyse API approfondie                                 | Partielle         |
+| Vérification des rôles et permissions                   | Partielle         |
+| Analyse des bases de données                            | Partielle         |
+| Exécution réelle des tests                              | Absente           |
+| Sandbox sécurisée                                       | Absente           |
+| Analyse AST avancée                                     | Absente           |
+| Analyse de flux de données                              | Absente           |
+| Comparaison entre versions                              | Partielle         |
+| Évaluation des faux positifs                            | Non mesurée       |
+| Mesure précision / rappel                               | Absente           |
+| Persistance des rapports                                | Locale uniquement |
+| Authentification                                        | Absente           |
+
+Il faut aussi prévoir une protection spécifique contre :
+
+* Les archives ZIP malveillantes.
+
+* Les attaques SSRF pendant les analyses d'URL.
+
+* Les injections de prompt dans les README et commentaires.
+
+* Les fuites de secrets dans les rapports.
+
+* Les attaques contre l'environnement d'exécution.
+
+* Les dépendances malveillantes.
+
+### 8\. Plan de correction recommandé
+
+Je ne veux pas que Gemini modifie 30 fichiers simultanément. Cela pourrait casser des fonctionnalités qui fonctionnent déjà.
+
+Voici l'ordre dans lequel je recommande de travailler.
+
+* Phase 1 — Fiabiliser le moteur de décision
+
+    Fichiers concernés :
+
+    * `rules.ts`
+
+    * `securityAgent.ts`
+
+    * `synthesisAgent.ts`
+
+    * `blackboard.ts`
+
+    Objectif : aucune alerte ne doit être écartée sans justification vérifiable. Améliorer les preuves et les empreintes.
+
+    Priorité maximale
+
+* Phase 2 — Renforcer le moteur multi-agents
+
+    Fichiers concernés :
+
+    * `registry.ts`
+
+    * `orchestrator.ts`
+
+    * `explorationAgent.ts`
+
+    * `architectureAgent.ts`
+
+    * `qualityAgent.ts`
+
+    * `testsAgent.ts`
+
+    Objectif : coordination plus dynamique, missions indépendantes, échanges structurés, reprises après erreur et vérifications successives.
+
+* Phase 3 — Sécuriser le serveur
+
+    Fichiers concernés :
+
+    * `server.ts`
+
+    * `server/aiProvider.ts`
+
+    * `server/orchestrator.ts`
+
+    Objectif : authentification, rate limiting, validation des entrées, protection des API, gestion des coûts IA et journalisation.
+
+* Phase 4 — Améliorer les capacités d'investigation
+
+    Fichiers concernés :
+
+    * `explorationAgent.ts`
+
+    * `architectureAgent.ts`
+
+    * `securityAgent.ts`
+
+    * `testsAgent.ts`
+
+    Objectif : AST, analyse de flux, historique Git, outils spécialisés, sandbox et tests réels.
+
+* Phase 5 — Améliorer les preuves et les rapports
+
+    Fichiers concernés :
+
+    * `synthesisAgent.ts`
+
+    * `engine.ts`
+
+    * `audit.ts`
+
+    * `ResultsView.tsx`
+
+    * `DashboardView.tsx`
+
+    Objectif : preuves reproductibles, couverture précise, historique durable et comparaison entre audits.
+
+* Phase 6 — Stabiliser l'interface
+
+    Fichiers concernés :
+
+    * `App.tsx`
+
+    * `NewAuditView.tsx`
+
+    * `FindingDrawer.tsx`
+
+    * `MapView.tsx`
+
+    * `ChainsView.tsx`
+
+    * Composants 3D.
+
+    Objectif : rendre l'interface cohérente avec les capacités réelles du moteur et améliorer l'expérience utilisateur.
+
+La base de données vient après cette consolidation. Je ne recommande pas de commencer maintenant le MCD ou le MPD.
+
+### 9\. Les critères que Gemini devra respecter
+
+Voici les règles que je considère non négociables pour la suite :
+
+* Ne supprimer aucune fonctionnalité existante sans justification et autorisation.
+
+* Ne pas reconstruire l'application depuis zéro.
+
+* Ne pas modifier le design sans nécessité technique.
+
+* Ne jamais inventer une preuve.
+
+* Ne jamais transformer une absence de détection en preuve de sécurité.
+
+* Ne jamais classer une alerte comme Écarté uniquement parce qu'un autre agent n'a pas retrouvé le problème.
+
+* Conserver toutes les décisions humaines et automatiques.
+
+* Ne jamais exécuter du code tiers directement sur le serveur principal.
+
+* Ne jamais appliquer automatiquement un patch aux fichiers originaux.
+
+* Exécuter les tests et vérifier le build après chaque phase.
+
+* Documenter chaque fichier modifié.
+
+* Signaler explicitement toute fonctionnalité qui reste simulée ou non implémentée.
+
+### 10\. Mon verdict pour ton TFC
+
+Je trouve que ton projet possède une bonne fondation, notamment avec le Blackboard, les missions, les vérifications croisées et les quatre niveaux de certitude.
+
+Mais je veux attirer ton attention sur une distinction essentielle :
+
+ROAM’S AUDIT doit devenir un système qui enquête, vérifie et justifie ses conclusions, pas un système qui génère simplement des alertes à partir du code.
+
+C'est cette différence qui peut réellement donner de la valeur scientifique et technique à ton TFC.
+
+Je te recommande de garder le frontend actuel, de renforcer le moteur progressivement et de ne pas commencer la modélisation de la base de données avant d'avoir stabilisé les comportements.
+
+### 11\. Prochaine étape : instructions de correction pour Gemini
+
+Je propose de transformer cet audit en un document de travail destiné directement à Gemini, avec les fichiers concernés, les modifications attendues, les critères d'acceptation et les tests obligatoires.
+
+Il devra travailler phase par phase, sans écraser les fonctionnalités existantes.
+
+Mon conseil : commence par les phases 1 et 2. La fiabilité des décisions et la collaboration réelle des agents doivent devenir les fondations de ROAM’S AUDIT.
+
+Tu peux retrouver tous les fichiers directement dans le [dépôt GitHub](https://github.com/ORMASISBANDUENGA/Roam-s-Audit-?utm_source=chatgpt.com).

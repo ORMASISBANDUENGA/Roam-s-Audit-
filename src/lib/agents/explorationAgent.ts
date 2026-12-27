@@ -25,18 +25,28 @@ export async function runExplorationAgent(bb: AuditBlackboard): Promise<AgentEnv
   const all = bb.virtualFiles.filter((f) => !IGNORE_RE.test(f.path));
   bb.allFiles = all;
   bb.knownPaths = new Set(all.map((f) => f.path));
-  bb.oversizedCount = all.filter((f) => f.size > 300000).length;
+  const notFetched = all.filter((f) => f.notFetched);
+  bb.notFetchedCount = notFetched.length;
+  bb.oversizedCount = all.filter((f) => !f.notFetched && f.size > 300000).length;
 
-  const candidates = all
-    .filter((f) => TEXT_EXT_RE.test(f.path) && !SKIP_RE.test(f.path) && f.size <= 300000)
-    .slice(0, 1500);
+  const eligible = all.filter(
+    (f) => !f.notFetched && TEXT_EXT_RE.test(f.path) && !SKIP_RE.test(f.path) && f.size <= 300000,
+  );
+  const candidates = eligible.slice(0, 1500);
 
-  if (
-    all.filter((f) => TEXT_EXT_RE.test(f.path) && !SKIP_RE.test(f.path) && f.size <= 300000).length >
-    1500
-  ) {
-    coverageNotes.push('Nombre de fichiers lisibles plafonné à 1 500.');
-    bb.addMissingInfo('Certains fichiers n’ont pas été lus (plafond de 1 500 fichiers atteint).');
+  if (eligible.length > 1500) {
+    coverageNotes.push(
+      `Nombre de fichiers lisibles plafonné à 1 500 (${eligible.length - 1500} ignoré(s)).`,
+    );
+    bb.addMissingInfo(
+      `${eligible.length - 1500} fichier(s) non lus (plafond de 1 500 fichiers atteint).`,
+    );
+  }
+  if (bb.notFetchedCount > 0) {
+    coverageNotes.push(`${bb.notFetchedCount} fichier(s) distant(s) non téléchargé(s).`);
+    bb.addMissingInfo(
+      `${bb.notFetchedCount} fichier(s) distant(s) n’ont pas été téléchargés (limite de récupération réseau).`,
+    );
   }
   if (bb.oversizedCount > 0) {
     coverageNotes.push(`${bb.oversizedCount} fichier(s) > 300 Ko ignoré(s).`);
@@ -56,13 +66,16 @@ export async function runExplorationAgent(bb: AuditBlackboard): Promise<AgentEnv
   bb.readableFiles = candidates.filter((f) => typeof bb.fileContents[f.path] === 'string');
   bb.skippedCount = Math.max(0, bb.virtualFiles.length - bb.readableFiles.length);
 
-  // Compute deterministic SHA-256 fingerprint for readable files (bounded for speed)
-  const hashTargets = bb.readableFiles.slice(0, 200);
-  await Promise.all(
-    hashTargets.map(async (f) => {
-      bb.fileHashes[f.path] = await sha256(bb.fileContents[f.path]);
-    }),
-  );
+  // Compute deterministic SHA-256 fingerprint for ALL readable files in bounded batches
+  const HASH_BATCH = 50;
+  for (let i = 0; i < bb.readableFiles.length; i += HASH_BATCH) {
+    const batch = bb.readableFiles.slice(i, i + HASH_BATCH);
+    await Promise.all(
+      batch.map(async (f) => {
+        bb.fileHashes[f.path] = await sha256(bb.fileContents[f.path]);
+      }),
+    );
+  }
 
   // Language inventory
   const langages: Record<string, number> = {};
@@ -71,49 +84,68 @@ export async function runExplorationAgent(bb: AuditBlackboard): Promise<AgentEnv
     if (l) langages[l] = (langages[l] || 0) + 1;
   }
 
-  // Package & Python manifest parsing
-  const pkgFile = bb.readableFiles
+  // Multi-manifest (monorepo) package & Python manifest parsing
+  const pkgFiles = bb.readableFiles
     .filter((f) => /(^|\/)package\.json$/.test(f.path))
-    .sort((a, b) => a.path.length - b.path.length)[0];
+    .sort((a, b) => a.path.length - b.path.length);
+  const pkgFile = pkgFiles[0];
 
-  let pj: {
-    main?: string;
-    dependencies?: Record<string, string>;
-    devDependencies?: Record<string, string>;
-    scripts?: Record<string, string>;
-  } = {};
-  if (pkgFile) {
+  const manifests: Array<{ path: string; type: 'npm' | 'python' }> = [];
+  const deps: Record<string, string> = {};
+  let rootScripts: Record<string, string> = {};
+  let rootMain: string | undefined;
+
+  for (const pf of pkgFiles) {
+    manifests.push({ path: pf.path, type: 'npm' });
     try {
-      pj = JSON.parse(bb.fileContents[pkgFile.path] || '{}');
+      const parsed = JSON.parse(bb.fileContents[pf.path] || '{}') as {
+        main?: string;
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+        scripts?: Record<string, string>;
+      };
+      if (pf === pkgFile) {
+        rootScripts = parsed.scripts || {};
+        rootMain = parsed.main;
+      }
+      for (const [k, v] of Object.entries(parsed.dependencies || {})) {
+        if (!deps[k]) deps[k] = v;
+      }
+      for (const [k, v] of Object.entries(parsed.devDependencies || {})) {
+        if (!deps[k]) deps[k] = v;
+      }
     } catch {
-      pj = {};
-      bb.addMissingInfo(`Manifeste ${pkgFile.path} invalide (JSON illisible).`);
+      bb.addMissingInfo(`Manifeste ${pf.path} invalide (JSON illisible).`);
     }
   }
 
-  const deps: Record<string, string> = {
-    ...(pj.dependencies || {}),
-    ...(pj.devDependencies || {}),
-  };
   const pile = STACK_MARKERS.filter(([pkg]) => Boolean(deps[pkg])).map(([, label]) => label);
 
-  const reqFile = bb.readableFiles.find((f) => /(^|\/)requirements\.txt$/.test(f.path));
+  const reqFiles = bb.readableFiles.filter((f) =>
+    /(^|\/)(requirements\.txt|pyproject\.toml)$/.test(f.path),
+  );
   const pyDeps: Array<{ name: string; version: string }> = [];
-  if (reqFile) {
-    const lines = (bb.fileContents[reqFile.path] || '').split('\n');
+  const seenPy = new Set<string>();
+  for (const rf of reqFiles) {
+    manifests.push({ path: rf.path, type: 'python' });
+    const raw = bb.fileContents[rf.path] || '';
+    const lines = raw.split('\n');
     for (const line of lines) {
       const clean = line.trim().split('#')[0].trim();
-      const m = clean.match(/^([A-Za-z0-9._-]+)\s*[=~><!]+\s*([0-9][A-Za-z0-9._-]*)/);
-      if (m) pyDeps.push({ name: m[1], version: m[2] });
+      const m = clean.match(/^["']?([A-Za-z0-9._-]+)\s*[=~><!]+\s*([0-9][A-Za-z0-9._-]*)/);
+      if (m && !seenPy.has(m[1].toLowerCase())) {
+        seenPy.add(m[1].toLowerCase());
+        pyDeps.push({ name: m[1], version: m[2] });
+      }
     }
     for (const fw of ['flask', 'django', 'fastapi']) {
-      if (new RegExp(`^${fw}`, 'im').test(bb.fileContents[reqFile.path] || '')) {
+      if (new RegExp(`^\\s*["']?${fw}\\b`, 'im').test(raw)) {
         pile.push(fw.charAt(0).toUpperCase() + fw.slice(1));
       }
     }
   }
 
-  const entrees = [pj.main]
+  const entrees = [rootMain]
     .concat(
       bb.readableFiles
         .filter((f) => /(^|\/)(index|main|app|server|App)\.(js|ts|py|jsx|tsx)$/.test(f.path))
@@ -179,7 +211,7 @@ export async function runExplorationAgent(bb: AuditBlackboard): Promise<AgentEnv
     deps,
     pyDeps,
     pile: [...new Set(pile)],
-    scripts: pj.scripts || {},
+    scripts: rootScripts,
     entrees,
     edges: [],
     resolvedEdges: [],
@@ -195,7 +227,8 @@ export async function runExplorationAgent(bb: AuditBlackboard): Promise<AgentEnv
     modules: [],
     hasDeployConfig,
     hasDbSchema,
-    hasPkgJson: Boolean(pkgFile),
+    hasPkgJson: pkgFiles.length > 0,
+    manifests,
   };
 
   if (!rd) {
@@ -267,7 +300,7 @@ export async function runExplorationAgent(bb: AuditBlackboard): Promise<AgentEnv
   bb.emit(
     'exploration',
     'o',
-    `${all.length} fichier(s) inventorié(s), ${bb.readableFiles.length} lisible(s), ${hashTargets.length} empreinte(s) SHA-256 calculée(s). Pile : ${bb.facts.pile.join(', ') || 'non identifiée'}.`,
+    `${all.length} fichier(s) inventorié(s), ${bb.readableFiles.length} lisible(s), ${Object.keys(bb.fileHashes).length} empreinte(s) SHA-256 calculée(s), ${manifests.length} manifeste(s). Pile : ${bb.facts.pile.join(', ') || 'non identifiée'}.`,
   );
 
   const env: AgentEnvelope = {

@@ -12,7 +12,9 @@ import {
   AuditCancelledError,
   deleteAuditHistoryItem,
   loadAuditHistory,
+  loadLastAudit,
   runAuditPipeline,
+  saveLastAudit,
 } from './lib/engine';
 import { createSampleProject } from './lib/sampleProject';
 import {
@@ -43,8 +45,8 @@ const DEFAULT_PREFS: UserPreferences = {
   countryName: 'France',
   language: 'fr',
   profile: 'Développeur indépendant',
-  aiConsent: true,
-  auditMode: 'autonomous',
+  aiConsent: false,
+  auditMode: 'hybrid',
 };
 
 const VALID_VIEWS: AppView[] = [
@@ -110,7 +112,7 @@ export default function App() {
     explanation: string;
   } | null>(null);
 
-  const [audit, setAudit] = useState<AuditResult | null>(null);
+  const [audit, setAudit] = useState<AuditResult | null>(() => loadLastAudit());
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatLoading, setChatLoading] = useState(false);
@@ -189,6 +191,7 @@ export default function App() {
       projectName: string;
       sourceType: AuditResult['sourceType'];
       files: VirtualFile[];
+      commitSha?: string;
     }) => {
       if (running) return;
       navigate('new');
@@ -211,7 +214,8 @@ export default function App() {
           sourceType: params.sourceType,
           virtualFiles: params.files,
           aiConsent: preferences.aiConsent && aiAvailable !== false,
-          auditMode: preferences.auditMode || 'autonomous',
+          auditMode: preferences.auditMode || 'hybrid',
+          commitSha: params.commitSha,
           callbacks: {
             onProgress: (pct, ag, indices) => {
               setProgress(pct);
@@ -281,7 +285,7 @@ export default function App() {
       setAudit((prev) => {
         if (!prev) return prev;
         const now = new Date().toISOString();
-        return {
+        const next: AuditResult = {
           ...prev,
           findings: prev.findings.map((f) =>
             f.id === findingId
@@ -302,6 +306,8 @@ export default function App() {
               : f,
           ),
         };
+        saveLastAudit(next);
+        return next;
       });
     },
     [],
@@ -311,12 +317,14 @@ export default function App() {
     (findingId: string, proposal: RemediationProposal) => {
       setAudit((prev) => {
         if (!prev) return prev;
-        return {
+        const next: AuditResult = {
           ...prev,
           findings: prev.findings.map((f) =>
             f.id === findingId ? { ...f, remediation: proposal } : f,
           ),
         };
+        saveLastAudit(next);
+        return next;
       });
     },
     [],
@@ -466,7 +474,7 @@ export default function App() {
             understanding={understanding}
             lastAudit={audit}
             aiConsent={preferences.aiConsent}
-            auditMode={(preferences.auditMode || 'autonomous') as AuditMode}
+            auditMode={(preferences.auditMode || 'hybrid') as AuditMode}
             onToggleAiConsent={(val) => updatePreferences({ aiConsent: val })}
             onChangeAuditMode={(mode) => updatePreferences({ auditMode: mode })}
             onApprovePlan={(selectedIds) => {

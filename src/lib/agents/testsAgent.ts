@@ -308,9 +308,9 @@ export async function runTestsAgent(bb: AuditBlackboard): Promise<AgentEnvelope>
             makeFinding({
               id: `T2:${bb.facts.readmePath}:${idx + 1}`,
               ruleId: 'T2',
-              title: 'Fonctionnalité annoncée absente ou non identifiable dans le code',
-              q: 'P',
-              s: 'Moyenne',
+              title: 'Hypothèse documentaire à vérifier (README ↔ code)',
+              q: 'I',
+              s: 'Informatif',
               c: 'Fonctionnel',
               cwe: '—',
               ow: '—',
@@ -318,19 +318,20 @@ export async function runTestsAgent(bb: AuditBlackboard): Promise<AgentEnvelope>
               agentId: 'tests',
               file: bb.facts.readmePath!,
               line: idx + 1,
-              proof: `« ${m[1].slice(0, 100)} » : ${keywords.length - matched} mot(s)-clé(s) sur ${keywords.length} introuvable(s) dans le code source.`,
-              consequences: 'Écart possible entre la promesse documentée et le logiciel réellement livré.',
-              recommendation: 'Implémenter la fonctionnalité annoncée ou mettre à jour le README.',
-              verification: 'Vérifier manuellement le parcours utilisateur annoncé.',
+              proof: `« ${m[1].slice(0, 100)} » : ${keywords.length - matched} mot(s)-clé(s) sur ${keywords.length} non retrouvé(s) littéralement (synonymes ou vocabulaire technique différents possibles).`,
+              consequences: 'Écart documentaire potentiel ou simple différence de terminologie entre README et code.',
+              recommendation: 'Vérifier manuellement si cette fonctionnalité existe sous un autre nom ou mettre à jour le README.',
+              verification: 'Exécuter le parcours utilisateur annoncé dans un environnement local.',
               code: [m[1].slice(0, 150)],
               hl: 0,
+              proofScope: 'fact',
             }),
           );
           findingsCount += 1;
           bb.emit(
             'tests',
-            'w',
-            `Écart README ↔ code : « ${m[1].slice(0, 60)} ».`,
+            't',
+            `Hypothèse documentaire README ↔ code : « ${m[1].slice(0, 60)} ».`,
           );
         }
       }
@@ -393,9 +394,10 @@ export function resolveTestsVerification(
       toAgent: 'tests',
       targetFile: req.targetFile,
       kind: req.kind,
-      outcome: 'CONTRADICTED',
-      summary: `Aucun test existant ne couvre ${req.targetFile}.`,
-      evidenceNote: `${bb.testIndex.length} fichier(s) de test inspecté(s), aucune référence trouvée.`,
+      outcome: 'INCONCLUSIVE',
+      summary: `Aucune référence directe trouvée dans les ${bb.testIndex.length} fichier(s) de test inventorié(s) pour ${req.targetFile}.`,
+      evidenceNote:
+        'Un test d’intégration ou end-to-end pourrait couvrir indirectement ce fichier ; un test ciblé est proposé.',
       durationMs: Math.round(performance.now() - start),
     };
   }

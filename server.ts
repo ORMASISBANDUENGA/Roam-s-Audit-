@@ -1,7 +1,8 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +15,81 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
+
+// Lightweight security headers (iframe-compatible for preview environments)
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  if (IS_PROD) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+
+// Correlation ID & structured secret-free logging for /api/* routes
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const incomingId =
+    typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'].slice(0, 64) : '';
+  const requestId = /^[A-Za-z0-9._-]+$/.test(incomingId) ? incomingId : crypto.randomUUID();
+  res.locals.requestId = requestId;
+  res.setHeader('X-Request-Id', requestId);
+
+  if (req.path.startsWith('/api/')) {
+    const start = Date.now();
+    res.on('finish', () => {
+      console.log(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          requestId,
+          method: req.method,
+          path: req.path,
+          status: res.statusCode,
+          durationMs: Date.now() - start,
+        }),
+      );
+    });
+  }
+  next();
+});
+
+// In-memory sliding-window rate limiter per IP (no extra dependencies required)
+function createRateLimiter(opts: { windowMs: number; max: number; label: string }) {
+  const buckets = new Map<string, number[]>();
+  const cleanupTimer = setInterval(() => {
+    const cutoff = Date.now() - opts.windowMs;
+    for (const [key, timestamps] of buckets.entries()) {
+      const kept = timestamps.filter((t) => t > cutoff);
+      if (kept.length === 0) buckets.delete(key);
+      else buckets.set(key, kept);
+    }
+  }, Math.max(30000, opts.windowMs));
+  cleanupTimer.unref?.();
+
+  return (req: Request, res: Response, next: NextFunction) => {
+    const now = Date.now();
+    const cutoff = now - opts.windowMs;
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const recent = (buckets.get(ip) || []).filter((t) => t > cutoff);
+    if (recent.length >= opts.max) {
+      res.setHeader('Retry-After', String(Math.ceil(opts.windowMs / 1000)));
+      res.status(429).json({
+        error: `Trop de requêtes (${opts.label}). Patientez quelques instants avant de réessayer.`,
+      });
+      return;
+    }
+    recent.push(now);
+    buckets.set(ip, recent);
+    next();
+  };
+}
+
+const aiRateLimiter = createRateLimiter({ windowMs: 60_000, max: 20, label: 'API IA' });
+const githubRateLimiter = createRateLimiter({ windowMs: 60_000, max: 12, label: 'GitHub' });
+const osvRateLimiter = createRateLimiter({ windowMs: 60_000, max: 20, label: 'OSV.dev' });
 
 // Constants matching client scanner limits
 const IGNORE_RE =
@@ -46,16 +121,17 @@ async function fetchWithTimeout(
   }
 }
 
-// Health check
+// Health check (safe metadata only — never leaks keys or env values)
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
     ok: true,
     aiConfigured: orchestrator.isAiReady(),
+    aiStats: orchestrator.getProviderStats(),
   });
 });
 
 // GitHub repository fetch proxy (hardened against SSRF)
-app.post('/api/github/fetch', async (req: Request, res: Response) => {
+app.post('/api/github/fetch', githubRateLimiter, async (req: Request, res: Response) => {
   const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
   const token =
     typeof req.headers['x-github-token'] === 'string'
@@ -145,6 +221,7 @@ app.post('/api/github/fetch', async (req: Request, res: Response) => {
     }
 
     const treeData = (await treeRes.json()) as {
+      sha?: string;
       truncated?: boolean;
       tree?: Array<{ path: string; type: string; size?: number }>;
     };
@@ -159,16 +236,17 @@ app.post('/api/github/fetch', async (req: Request, res: Response) => {
       return 2;
     };
 
-    const pick = blobs
-      .filter(
-        (b) =>
-          !IGNORE_RE.test(b.path) &&
-          TEXT_EXT_RE.test(b.path) &&
-          !SKIP_RE.test(b.path) &&
-          (b.size ?? 0) <= 300000,
-      )
+    const MAX_GITHUB_FETCH = 400;
+    const eligibleBlobs = blobs.filter(
+      (b) =>
+        !IGNORE_RE.test(b.path) &&
+        TEXT_EXT_RE.test(b.path) &&
+        !SKIP_RE.test(b.path) &&
+        (b.size ?? 0) <= 300000,
+    );
+    const pick = eligibleBlobs
       .sort((a, b) => priority(a.path) - priority(b.path))
-      .slice(0, 260);
+      .slice(0, MAX_GITHUB_FETCH);
 
     const contents: Record<string, string> = {};
     let idx = 0;
@@ -208,13 +286,19 @@ app.post('/api/github/fetch', async (req: Request, res: Response) => {
 
     await Promise.all(Array.from({ length: 8 }, worker));
 
+    const fetchedFiles = Object.keys(contents).length;
+    const notFetchedCount = Math.max(0, eligibleBlobs.length - fetchedFiles);
+
     res.json({
       name: `${owner}/${repo}`,
       ref,
+      commitSha: treeData.sha || undefined,
       description: repoInfo.description || null,
       truncated: Boolean(treeData.truncated),
       totalFiles: blobs.length,
-      fetchedFiles: Object.keys(contents).length,
+      eligibleFiles: eligibleBlobs.length,
+      fetchedFiles,
+      notFetchedCount,
       allPaths: blobs.map((b) => ({ path: b.path, size: b.size ?? 0 })),
       contents,
     });
@@ -232,6 +316,7 @@ interface OsvQueryInput {
   ecosystem: 'npm' | 'PyPI';
   name: string;
   version: string;
+  versionIsRange: boolean;
 }
 
 const cleanSemver = (raw: string): string | null => {
@@ -239,7 +324,9 @@ const cleanSemver = (raw: string): string | null => {
   return m ? m[1] : null;
 };
 
-app.post('/api/osv/query', async (req: Request, res: Response) => {
+const isVersionRange = (raw: string): boolean => /^[\^~><=]|x|\*/i.test(String(raw || '').trim());
+
+app.post('/api/osv/query', osvRateLimiter, async (req: Request, res: Response) => {
   const rawDeps = Array.isArray(req.body?.dependencies) ? req.body.dependencies : [];
   const deps: OsvQueryInput[] = rawDeps
     .slice(0, 120)
@@ -248,14 +335,15 @@ app.post('/api/osv/query', async (req: Request, res: Response) => {
       const item = d as Record<string, unknown>;
       const ecosystem = item.ecosystem === 'PyPI' ? 'PyPI' : item.ecosystem === 'npm' ? 'npm' : null;
       const name = typeof item.name === 'string' ? item.name.trim() : '';
-      const version = typeof item.version === 'string' ? cleanSemver(item.version) : null;
+      const rawVer = typeof item.version === 'string' ? item.version : '';
+      const version = cleanSemver(rawVer);
       if (!ecosystem || !name || name.length > 160 || !version) return null;
-      return { ecosystem, name, version };
+      return { ecosystem, name, version, versionIsRange: isVersionRange(rawVer) };
     })
     .filter((x: OsvQueryInput | null): x is OsvQueryInput => x !== null);
 
   if (deps.length === 0) {
-    res.json({ ok: true, queried: 0, advisories: [] });
+    res.json({ ok: true, queried: 0, rangeVersions: 0, advisories: [] });
     return;
   }
 
@@ -329,6 +417,7 @@ app.post('/api/osv/query', async (req: Request, res: Response) => {
       }),
     );
 
+    const rangeVersions = deps.filter((d) => d.versionIsRange).length;
     const advisories = hits.slice(0, 25).map(({ dep, id }) => {
       const detail = vulnDetails[id];
       const cve = detail?.aliases?.find((a) => /^CVE-\d{4}-\d+$/i.test(a)) || null;
@@ -339,6 +428,7 @@ app.post('/api/osv/query', async (req: Request, res: Response) => {
         ecosystem: dep.ecosystem,
         packageName: dep.name,
         version: dep.version,
+        versionIsRange: dep.versionIsRange,
         summary:
           detail?.summary ||
           `Avis de sécurité public ${id} affectant ${dep.name} ${dep.version}.`,
@@ -346,7 +436,7 @@ app.post('/api/osv/query', async (req: Request, res: Response) => {
       };
     });
 
-    res.json({ ok: true, queried: deps.length, advisories });
+    res.json({ ok: true, queried: deps.length, rangeVersions, advisories });
   } catch {
     res.status(502).json({
       ok: false,
@@ -358,7 +448,7 @@ app.post('/api/osv/query', async (req: Request, res: Response) => {
 });
 
 // Phase 1 Understanding routed via Orchestrator -> Agent 2 -> single AI provider
-app.post('/api/ai/explain', async (req: Request, res: Response) => {
+app.post('/api/ai/explain', aiRateLimiter, async (req: Request, res: Response) => {
   const facts = req.body?.facts;
   if (!facts || typeof facts !== 'object') {
     res.status(400).json({ error: 'Faits du projet manquants.' });
@@ -379,7 +469,7 @@ app.post('/api/ai/explain', async (req: Request, res: Response) => {
 });
 
 // Grounded Agent Conversation routed via Orchestrator -> Agent 6 -> single AI provider
-app.post('/api/ai/chat', async (req: Request, res: Response) => {
+app.post('/api/ai/chat', aiRateLimiter, async (req: Request, res: Response) => {
   const question =
     typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 1200) : '';
   const context = req.body?.context;
@@ -408,7 +498,7 @@ app.post('/api/ai/chat', async (req: Request, res: Response) => {
 });
 
 // Remediation proposal routed via Orchestrator -> Agent 3 -> single AI provider
-app.post('/api/ai/remediate', async (req: Request, res: Response) => {
+app.post('/api/ai/remediate', aiRateLimiter, async (req: Request, res: Response) => {
   const finding = req.body?.finding;
   if (!finding || typeof finding !== 'object') {
     res.status(400).json({ error: 'Constat manquant.' });
@@ -469,6 +559,22 @@ async function start() {
     });
     app.use(vite.middlewares);
   }
+
+  // Global Express error handler — never leak stack traces or secrets
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    const requestId = res.locals?.requestId || 'unknown';
+    console.error(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        level: 'error',
+        requestId,
+        message: err?.message?.slice(0, 200) || 'Unhandled server error',
+      }),
+    );
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Erreur interne du serveur.', requestId });
+    }
+  });
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`ROAM'S AUDIT server listening on http://0.0.0.0:${PORT}`);

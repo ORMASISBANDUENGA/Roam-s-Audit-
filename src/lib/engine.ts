@@ -17,6 +17,40 @@ import { buildCoverage, computeAttackChains } from './agents/synthesisAgent';
 export { sha256, buildCoverage, computeAttackChains, AuditCancelledError };
 
 const HISTORY_KEY = 'ra-history-v2';
+const LAST_AUDIT_KEY = 'ra-last-audit-v1';
+
+export function saveLastAudit(audit: AuditResult): void {
+  try {
+    // Strip overly large raw logs if approaching quota
+    const serialized = JSON.stringify(audit);
+    if (serialized.length <= 3_500_000) {
+      localStorage.setItem(LAST_AUDIT_KEY, serialized);
+    } else {
+      const compact: AuditResult = {
+        ...audit,
+        logs: audit.logs.slice(-200),
+        agentLogs: audit.agentLogs.map((arr) => arr.slice(-40)),
+      };
+      localStorage.setItem(LAST_AUDIT_KEY, JSON.stringify(compact));
+    }
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}
+
+export function loadLastAudit(): AuditResult | null {
+  try {
+    const raw = localStorage.getItem(LAST_AUDIT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuditResult;
+    if (!parsed || typeof parsed !== 'object' || !parsed.runId || !Array.isArray(parsed.findings)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 export function loadAuditHistory(): AuditHistorySummary[] {
   try {
@@ -64,6 +98,7 @@ export async function runAuditPipeline(params: {
   virtualFiles: VirtualFile[];
   aiConsent: boolean;
   auditMode?: AuditMode;
+  commitSha?: string;
   callbacks: RunAuditCallbacks;
 }): Promise<AuditResult> {
   const prevHistory = loadAuditHistory().find((h) => h.projectName === params.projectName);
@@ -73,7 +108,8 @@ export async function runAuditPipeline(params: {
     sourceType: params.sourceType,
     virtualFiles: params.virtualFiles,
     aiConsent: params.aiConsent,
-    auditMode: params.auditMode || 'autonomous',
+    auditMode: params.auditMode || 'hybrid',
+    commitSha: params.commitSha,
     prevHistory: prevHistory
       ? { findingIds: prevHistory.findingIds, date: prevHistory.date }
       : undefined,
@@ -107,11 +143,27 @@ export async function runAuditPipeline(params: {
     coverageScore: result.coverageScore,
     projectSha: result.projectSha,
   });
+  saveLastAudit(result);
 
   return result;
 }
 
 export function buildSarif(audit: AuditResult): string {
+  const ruleMap = new Map<
+    string,
+    { id: string; shortDescription: { text: string }; help: { text: string } }
+  >();
+  for (const x of audit.findings) {
+    const id = x.cwe !== '—' ? x.cwe : x.ruleId || x.ref;
+    if (!ruleMap.has(id)) {
+      ruleMap.set(id, {
+        id,
+        shortDescription: { text: x.t },
+        help: { text: x.r },
+      });
+    }
+  }
+
   const sarif = {
     version: '2.1.0',
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
@@ -121,15 +173,11 @@ export function buildSarif(audit: AuditResult): string {
           driver: {
             name: 'ROAM’S AUDIT',
             version: '2.0',
-            rules: audit.findings.map((x) => ({
-              id: x.cwe !== '—' ? x.cwe : x.ref,
-              shortDescription: { text: x.t },
-              help: { text: x.r },
-            })),
+            rules: [...ruleMap.values()],
           },
         },
         results: audit.findings.map((x) => ({
-          ruleId: x.cwe !== '—' ? x.cwe : x.ref,
+          ruleId: x.cwe !== '—' ? x.cwe : x.ruleId || x.ref,
           level:
             x.q === 'E'
               ? 'none'

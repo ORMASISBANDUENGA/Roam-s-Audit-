@@ -80,20 +80,24 @@ export async function sha256(text: string): Promise<string> {
 }
 
 const KNOWN_TOKEN_RE =
-  /(AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{8,})/g;
+  /(AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{22,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{8,})/g;
+const BEARER_RE = /(Bearer\s+)[A-Za-z0-9._\-+/=]{16,}/gi;
+const BASIC_AUTH_URL_RE = /(https?:\/\/)([^:\s/@]+):([^@\s/]+)@/gi;
 const SECRET_ASSIGN_RE =
   /((?:api[_-]?key|jwt[_-]?secret|client[_-]?secret|access[_-]?token|secret|passwd|password|private[_-]?key)["']?\s*[:=]\s*["'])([^"'\n]{8,})(["'])/gi;
 const ENV_SECRET_RE =
   /^(\s*(?:[A-Z0-9_]*(?:SECRET|TOKEN|KEY|PASSWORD|PASSWD|DATABASE_URL|DB_URL)[A-Z0-9_]*)\s*=\s*)(.+)$/i;
 
 /**
- * Redacts secrets on ANY line (known token formats, quoted secret assignments, .env values).
+ * Redacts secrets on ANY line (known token formats, Bearer headers, basic-auth URLs, quoted secret assignments, .env values).
  */
 export function redactSecretLine(line: string): string {
   let out = line.replace(KNOWN_TOKEN_RE, (m) => {
     if (m.startsWith('-----BEGIN')) return '-----BEGIN [CLÉ PRIVÉE MASQUÉE]-----';
     return `${m.slice(0, 4)}…[MASQUÉ]`;
   });
+  out = out.replace(BEARER_RE, (_m, prefix: string) => `${prefix}[JETON MASQUÉ]`);
+  out = out.replace(BASIC_AUTH_URL_RE, (_m, scheme: string) => `${scheme}[IDENTIFIANTS MASQUÉS]@`);
   out = out.replace(SECRET_ASSIGN_RE, (_m, prefix: string, val: string, suffix: string) => {
     if (/(example|placeholder|changeme|your[_-]|xxx|process\.env)/i.test(val)) {
       return `${prefix}${val}${suffix}`;
@@ -282,7 +286,7 @@ export function isPlaceholderSecret(line: string): boolean {
 }
 
 export function hasRealTokenSignature(line: string): boolean {
-  return /(AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/.test(
+  return /(AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{22,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----)/.test(
     line,
   );
 }

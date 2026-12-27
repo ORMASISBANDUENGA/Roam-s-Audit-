@@ -79,14 +79,19 @@ function dispatchVerification(
   }
 }
 
+const MAX_VERIFICATION_ROUNDS = 2;
+
+function computeVerificationKey(req: Pick<VerificationRequest, 'kind' | 'toAgent' | 'targetFile' | 'targetLine'>): string {
+  return `${req.kind}|${req.toAgent}|${req.targetFile}|${req.targetLine || 0}`;
+}
+
 /**
  * Real Dynamic DAG Multi-Agent Orchestrator.
- * - Stage 1: Exploration & Inventory
- * - Stage 2: Architecture, Dependencies (OSV.dev), Understanding & Dynamic Plan
- * - Optional Hybrid Gate: user inspects/toggles missions before deep investigations
- * - Stage 3: True parallel execution (Promise.all) of enabled Agents 3, 4, 5
- * - Stage 4: Real cross-agent verification dispatch & resolution
- * - Stage 5: Synthesis, fingerprint deduplication, conflict arbitration & SHA-256 evidences
+ * - Executes ready agents dynamically according to AGENT_REGISTRY `dependsOn` graph
+ * - Optional Hybrid Gate right after Architecture completes (before deep investigations)
+ * - Uses Promise.allSettled so one failing parallel agent preserves other agents' results
+ * - Runs a bounded 2-round cross-agent verification loop with generalized MISSING_DATA handling
+ * - Computes canonical projectSha across ALL readable files (sorted by path)
  */
 export async function runMultiAgentOrchestrator(params: {
   projectName: string;
@@ -94,6 +99,7 @@ export async function runMultiAgentOrchestrator(params: {
   virtualFiles: VirtualFile[];
   aiConsent: boolean;
   auditMode: AuditMode;
+  commitSha?: string;
   prevHistory?: { findingIds: string[]; date: string };
   callbacks?: OrchestratorCallbacks;
 }): Promise<AuditResult> {
@@ -109,21 +115,37 @@ export async function runMultiAgentOrchestrator(params: {
     auditMode: params.auditMode,
     callbacks: params.callbacks,
   });
+  bb.commitSha = params.commitSha;
 
-  // Helper to run an agent wrapped in real mission tracking
+  const runnerByAgent: Record<AgentId, () => Promise<AgentEnvelope>> = {
+    exploration: () => runExplorationAgent(bb),
+    architecture: () => runArchitectureAgent(bb),
+    security: () => runSecurityAgent(bb),
+    quality: () => runQualityAgent(bb),
+    tests: () => runTestsAgent(bb),
+    synthesis: () => runSynthesisAgent(bb),
+  };
+
+  const titleByAgent: Record<AgentId, string> = {
+    exploration: 'Exploration & inventaire initial',
+    architecture: 'Architecture, dépendances & plan d’investigation',
+    security: 'Sécurité statique & secrets',
+    quality: 'Diagnostic & qualité',
+    tests: 'Tests fonctionnels & README',
+    synthesis: 'Synthèse, arbitrage & preuves SHA-256',
+  };
+
   const executeMission = async (
-    missionId: string,
     agentId: AgentId,
-    title: string,
-    reason: string,
     stage: number,
+    reason: string,
     dependsOn: AgentId[],
-    runner: () => Promise<AgentEnvelope>,
-  ): Promise<AgentEnvelope> => {
+  ): Promise<AgentEnvelope | null> => {
+    const missionId = `m-${agentId}`;
     bb.addMission({
       id: missionId,
       agentId,
-      title,
+      title: titleByAgent[agentId],
       reason,
       stage,
       dependsOn,
@@ -131,7 +153,7 @@ export async function runMultiAgentOrchestrator(params: {
     });
     bb.markAgentActive(agentId, true);
     try {
-      const env = await runner();
+      const env = await runnerByAgent[agentId]();
       bb.updateMission(missionId, {
         status: 'completed',
         durationMs: env.durationMs,
@@ -141,162 +163,56 @@ export async function runMultiAgentOrchestrator(params: {
       return env;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erreur inattendue';
+      bb.failedAgents.add(agentId);
       bb.updateMission(missionId, { status: 'failed', summary: msg });
-      bb.emit(agentId, 'e', `Échec de mission (${title}) : ${msg}`);
-      throw err;
+      bb.addCoverageNote(`Échec partiel de l’agent ${AGENT_BY_ID[agentId].shortName} : ${msg}`);
+      bb.emit(agentId, 'e', `Échec de mission (${titleByAgent[agentId]}) : ${msg}`);
+      return null;
     } finally {
       bb.markAgentActive(agentId, false);
     }
   };
 
-  // === STAGE 1: Exploration & inventory ===
-  bb.setProgress(10);
-  await executeMission(
-    'm-exploration',
-    'exploration',
-    'Exploration & inventaire initial',
-    'Cartographier les fichiers, technologies, configurations sensibles et empreintes SHA-256.',
-    1,
-    [],
-    () => runExplorationAgent(bb),
-  );
+  // Helper to run cross-agent verification loop (strictly bounded to MAX_VERIFICATION_ROUNDS)
+  const runVerificationLoop = (activeDeps: AgentId[]) => {
+    if (bb.verificationRequests.length === 0) return;
 
-  // === STAGE 2: Architecture, dependencies, understanding & dynamic plan ===
-  bb.setProgress(28);
-  await executeMission(
-    'm-architecture',
-    'architecture',
-    'Architecture, dépendances & plan d’investigation',
-    'Résoudre le graphe d’imports, interroger OSV.dev et adapter les missions suivantes.',
-    2,
-    ['exploration'],
-    () => runArchitectureAgent(bb),
-  );
-
-  // === HYBRID GATE: optional user approval of the generated plan ===
-  let selectedPlanIds = bb.planItems.map((p) => p.id);
-  if (params.auditMode === 'hybrid' && params.callbacks?.onPlanApprovalRequired) {
-    bb.emit(
-      'architecture',
-      't',
-      'Mode hybride contrôlé : en attente de validation du plan d’investigation par l’utilisateur…',
-    );
-    const decision = await params.callbacks.onPlanApprovalRequired({
-      planItems: bb.planItems,
-      missingInfo: bb.missingInfo,
-      explanation: bb.explanation,
-      facts: bb.facts,
-    });
-    if (!decision.approved) {
-      bb.emit('architecture', 'w', 'Audit interrompu par l’utilisateur avant les investigations approfondies.');
-      throw new AuditCancelledError();
-    }
-    selectedPlanIds = decision.selectedIds;
-    bb.planItems = bb.planItems.map((item) => ({
-      ...item,
-      enabled: item.required || selectedPlanIds.includes(item.id),
-    }));
-    const skippedCount = bb.planItems.filter((p) => !p.enabled).length;
-    bb.emit(
-      'architecture',
-      'o',
-      `Plan validé par l’utilisateur (${bb.planItems.filter((p) => p.enabled).length} mission(s) active(s)${skippedCount ? `, ${skippedCount} écartée(s)` : ''}).`,
-    );
-  }
-
-  const isEnabled = (planId: string) =>
-    bb.planItems.find((p) => p.id === planId)?.enabled !== false;
-
-  // === STAGE 3: Parallel execution of Agents 3, 4 and 5 ===
-  const parallelSpecs: Array<{
-    planId: string;
-    missionId: string;
-    agentId: AgentId;
-    title: string;
-    reason: string;
-    run: () => Promise<AgentEnvelope>;
-  }> = [
-    {
-      planId: 'plan-security',
-      missionId: 'm-security',
-      agentId: 'security',
-      title: 'Sécurité statique & secrets',
-      reason: bb.planItems.find((p) => p.id === 'plan-security')?.reason || '',
-      run: () => runSecurityAgent(bb),
-    },
-    {
-      planId: 'plan-quality',
-      missionId: 'm-quality',
-      agentId: 'quality',
-      title: 'Diagnostic & qualité',
-      reason: bb.planItems.find((p) => p.id === 'plan-quality')?.reason || '',
-      run: () => runQualityAgent(bb),
-    },
-    {
-      planId: 'plan-tests',
-      missionId: 'm-tests',
-      agentId: 'tests',
-      title: 'Tests fonctionnels & README',
-      reason: bb.planItems.find((p) => p.id === 'plan-tests')?.reason || '',
-      run: () => runTestsAgent(bb),
-    },
-  ];
-
-  const activeSpecs = parallelSpecs.filter((s) => isEnabled(s.planId));
-  for (const s of parallelSpecs) {
-    if (!isEnabled(s.planId)) {
-      bb.addMission({
-        id: s.missionId,
-        agentId: s.agentId,
-        title: s.title,
-        reason: s.reason,
-        stage: 3,
-        dependsOn: ['architecture'],
-        status: 'skipped',
-        summary: 'Mission désactivée lors de la validation du plan.',
-      });
-      bb.emit(s.agentId, 'w', `Mission ignorée par choix utilisateur : ${s.title}.`);
-    }
-  }
-
-  if (activeSpecs.length > 0) {
-    bb.setProgress(48);
-    bb.emit(
-      'architecture',
-      't',
-      `Exécution parallèle de ${activeSpecs.length} agent(s) : ${activeSpecs.map((s) => AGENT_BY_ID[s.agentId].shortName).join(', ')}…`,
-    );
-    await Promise.all(
-      activeSpecs.map((s) =>
-        executeMission(s.missionId, s.agentId, s.title, s.reason, 3, ['architecture'], s.run),
-      ),
-    );
-  }
-
-  // === STAGE 4: Real cross-agent verification round ===
-  bb.setProgress(78);
-  const requests = [...bb.verificationRequests];
-  if (requests.length > 0) {
-    bb.emit(
-      'synthesis',
-      't',
-      `Traitement de ${requests.length} demande(s) de vérification croisée inter-agents…`,
-    );
     const verMissionId = 'm-verifications';
     bb.addMission({
       id: verMissionId,
       agentId: 'synthesis',
       title: 'Vérifications croisées inter-agents',
-      reason: `${requests.length} demande(s) transmise(s) entre agents avant la synthèse.`,
+      reason: `Traitement borné (max ${MAX_VERIFICATION_ROUNDS} tours) des demandes inter-agents.`,
       stage: 4,
-      dependsOn: activeSpecs.map((s) => s.agentId),
+      dependsOn: activeDeps,
       status: 'running',
     });
 
     const tVer = performance.now();
-    for (const req of requests) {
-      // Only dispatch if target agent wasn't disabled (or handle gracefully with MISSING_DATA)
-      if (req.toAgent === 'tests' && !isEnabled('plan-tests')) {
+    const seenKeys = new Set<string>();
+    const pending: VerificationRequest[] = [];
+    for (const req of bb.verificationRequests) {
+      const r: VerificationRequest = { ...req, round: req.round ?? 1 };
+      const k = computeVerificationKey(r);
+      if (!seenKeys.has(k)) {
+        seenKeys.add(k);
+        pending.push(r);
+      }
+    }
+
+    bb.emit(
+      'synthesis',
+      't',
+      `Traitement de ${pending.length} demande(s) de vérification croisée inter-agents…`,
+    );
+
+    let cursor = 0;
+    while (cursor < pending.length) {
+      const req = pending[cursor++];
+      const round = req.round ?? 1;
+
+      if (bb.disabledAgents.has(req.toAgent) || bb.failedAgents.has(req.toAgent)) {
+        const why = bb.disabledAgents.has(req.toAgent) ? 'désactivé par l’utilisateur' : 'en échec partiel';
         bb.recordVerificationResolution({
           requestId: req.id,
           fromAgent: req.fromAgent,
@@ -304,20 +220,59 @@ export async function runMultiAgentOrchestrator(params: {
           targetFile: req.targetFile,
           kind: req.kind,
           outcome: 'MISSING_DATA',
-          summary: 'Agent Tests désactivé par l’utilisateur : vérification non effectuée.',
-          evidenceNote: 'Mission tests exclue du plan validé.',
+          summary: `Agent ${AGENT_BY_ID[req.toAgent].shortName} ${why} : vérification non effectuée.`,
+          evidenceNote: `Mission ${req.toAgent} non disponible pour cette vérification.`,
           durationMs: 0,
+          round,
         });
         continue;
       }
-      const resolution = dispatchVerification(bb, req);
+
+      const resolution: VerificationResolution = {
+        ...dispatchVerification(bb, req),
+        round,
+      };
       bb.recordVerificationResolution(resolution);
-      const level = resolution.outcome === 'CONTRADICTED' ? 'o' : resolution.outcome === 'CONFIRMED' ? 'w' : 't';
+      const level =
+        resolution.outcome === 'CONTRADICTED'
+          ? 'o'
+          : resolution.outcome === 'CONFIRMED'
+            ? 'w'
+            : 't';
       bb.emit(
         resolution.toAgent,
         level,
-        `[${AGENT_BY_ID[resolution.fromAgent].code} → ${AGENT_BY_ID[resolution.toAgent].code}] ${resolution.summary}`,
+        `[T${round} ${AGENT_BY_ID[resolution.fromAgent].code} → ${AGENT_BY_ID[resolution.toAgent].code}] ${resolution.summary}`,
       );
+
+      // Bounded round-2 follow-up: if Architecture spotted an upstream guard file for S9,
+      // request Functional Tests to check whether that guard file itself has tests!
+      if (
+        round < MAX_VERIFICATION_ROUNDS &&
+        req.kind === 'CHECK_UPSTREAM_AUTH' &&
+        resolution.outcome === 'CONTRADICTED'
+      ) {
+        const guards = bb.upstreamGuards.get(req.targetFile) || [];
+        if (guards.length > 0) {
+          const guardFile = guards[0].guardFile;
+          const followUp: Omit<VerificationRequest, 'id'> = {
+            fromAgent: 'architecture',
+            toAgent: 'tests',
+            kind: 'CHECK_TEST_COVERAGE',
+            targetFile: guardFile,
+            targetLine: 1,
+            findingId: req.findingId,
+            question: `Le middleware d’accès monté dans ${guardFile} (protégeant ${req.targetFile}) est-il couvert par un test automatisé ?`,
+            round: round + 1,
+          };
+          const fk = computeVerificationKey(followUp);
+          if (!seenKeys.has(fk)) {
+            seenKeys.add(fk);
+            const saved = bb.addVerificationRequest(followUp);
+            pending.push(saved);
+          }
+        }
+      }
     }
 
     bb.updateMission(verMissionId, {
@@ -325,26 +280,149 @@ export async function runMultiAgentOrchestrator(params: {
       durationMs: Math.round(performance.now() - tVer),
       summary: `${bb.verificationResolutions.length} vérification(s) résolue(s)`,
     });
+  };
+
+  // === DYNAMIC DEPENDENCY-DRIVEN DAG SCHEDULER ===
+  const terminal = new Set<AgentId>();
+  const nonSynthesisIds: AgentId[] = [
+    'exploration',
+    'architecture',
+    'security',
+    'quality',
+    'tests',
+  ];
+  let stageCounter = 0;
+
+  while (nonSynthesisIds.some((id) => !terminal.has(id))) {
+    const ready = nonSynthesisIds.filter((id) => {
+      if (terminal.has(id)) return false;
+      const deps = AGENT_BY_ID[id].dependsOn;
+      return deps.every((d) => terminal.has(d));
+    });
+
+    if (ready.length === 0) {
+      // Defensive cycle breaker
+      break;
+    }
+
+    stageCounter += 1;
+    const runnable: AgentId[] = [];
+    for (const id of ready) {
+      if (bb.disabledAgents.has(id)) {
+        terminal.add(id);
+        bb.addMission({
+          id: `m-${id}`,
+          agentId: id,
+          title: titleByAgent[id],
+          reason: bb.planItems.find((p) => p.agentId === id)?.reason || '',
+          stage: stageCounter,
+          dependsOn: [...AGENT_BY_ID[id].dependsOn],
+          status: 'skipped',
+          summary: 'Mission désactivée lors de la validation du plan.',
+        });
+        bb.emit(id, 'w', `Mission ignorée par choix utilisateur : ${titleByAgent[id]}.`);
+      } else {
+        runnable.push(id);
+      }
+    }
+
+    if (runnable.length > 0) {
+      if (runnable.includes('exploration')) bb.setProgress(10);
+      else if (runnable.includes('architecture')) bb.setProgress(28);
+      else bb.setProgress(48);
+
+      if (runnable.length > 1) {
+        bb.emit(
+          'architecture',
+          't',
+          `Exécution parallèle (DAG) de ${runnable.length} agent(s) : ${runnable.map((id) => AGENT_BY_ID[id].shortName).join(', ')}…`,
+        );
+      }
+
+      // Promise.allSettled isolates failures so remaining parallel agents complete normally
+      await Promise.allSettled(
+        runnable.map((id) => {
+          const reason =
+            bb.planItems.find((p) => p.agentId === id)?.reason || AGENT_BY_ID[id].mission;
+          return executeMission(id, stageCounter, reason, [...AGENT_BY_ID[id].dependsOn]);
+        }),
+      );
+      runnable.forEach((id) => terminal.add(id));
+
+      // Hybrid validation gate right after Architecture completes
+      if (
+        runnable.includes('architecture') &&
+        params.auditMode === 'hybrid' &&
+        params.callbacks?.onPlanApprovalRequired
+      ) {
+        bb.emit(
+          'architecture',
+          't',
+          'Mode hybride contrôlé : en attente de validation du plan d’investigation par l’utilisateur…',
+        );
+        const decision = await params.callbacks.onPlanApprovalRequired({
+          planItems: bb.planItems,
+          missingInfo: bb.missingInfo,
+          explanation: bb.explanation,
+          facts: bb.facts,
+        });
+        if (!decision.approved) {
+          bb.emit(
+            'architecture',
+            'w',
+            'Audit interrompu par l’utilisateur avant les investigations approfondies.',
+          );
+          throw new AuditCancelledError();
+        }
+        bb.planItems = bb.planItems.map((item) => ({
+          ...item,
+          enabled: item.required || decision.selectedIds.includes(item.id),
+        }));
+        for (const item of bb.planItems) {
+          if (!item.enabled && !item.required) {
+            bb.disabledAgents.add(item.agentId);
+          }
+        }
+        const activeCount = bb.planItems.filter((p) => p.enabled).length;
+        const skippedCount = bb.planItems.filter((p) => !p.enabled).length;
+        bb.emit(
+          'architecture',
+          'o',
+          `Plan validé par l’utilisateur (${activeCount} mission(s) active(s)${skippedCount ? `, ${skippedCount} écartée(s)` : ''}).`,
+        );
+      }
+    }
   }
+
+  // === STAGE 4: Bounded cross-agent verification loop ===
+  bb.setProgress(78);
+  const completedAnalysisAgents = (['security', 'quality', 'tests'] as AgentId[]).filter(
+    (id) => !bb.disabledAgents.has(id) && !bb.failedAgents.has(id),
+  );
+  runVerificationLoop(completedAnalysisAgents);
 
   // === STAGE 5: Synthesis, deduplication, conflict arbitration & SHA-256 ===
   bb.setProgress(92);
   await executeMission(
-    'm-synthesis',
     'synthesis',
-    'Synthèse, arbitrage & preuves SHA-256',
+    stageCounter + 1,
     'Fusionner les doublons, arbitrer les contradictions et produire le rapport traçable.',
-    5,
-    ['exploration', 'architecture', ...activeSpecs.map((s) => s.agentId)],
-    () => runSynthesisAgent(bb),
+    ['exploration', 'architecture', ...completedAnalysisAgents],
   );
 
+  // Canonical SHA-256 over ALL included readable files (sorted by path — no truncation!)
+  const sortedPaths = bb.readableFiles.map((f) => f.path).sort((a, b) => a.localeCompare(b));
   const projectSha = await sha256(
-    bb.readableFiles
-      .slice(0, 120)
-      .map((f) => `${f.path}\n${bb.fileContents[f.path]}`)
-      .join('\0'),
+    sortedPaths
+      .map((p) => `${p}:${bb.fileHashes[p] || ''}`)
+      .join('\n'),
   );
+
+  const excludedParts: string[] = [];
+  if (bb.notFetchedCount > 0) excludedParts.push(`${bb.notFetchedCount} non téléchargé(s)`);
+  if (bb.oversizedCount > 0) excludedParts.push(`${bb.oversizedCount} > 300 Ko`);
+  const otherSkipped = Math.max(0, bb.skippedCount - bb.notFetchedCount - bb.oversizedCount);
+  if (otherSkipped > 0) excludedParts.push(`${otherSkipped} binaire(s)/ignoré(s)`);
 
   bb.setProgress(100);
 
@@ -354,10 +432,14 @@ export async function runMultiAgentOrchestrator(params: {
     sourceType: bb.sourceType,
     date: nowIso,
     projectSha,
-    engineMeta: `Orchestrateur DAG (6 agents, ${bb.missions.filter((m) => m.status === 'completed').length} mission(s) exécutée(s), ${bb.verificationResolutions.length} vérification(s) croisée(s), ${bb.conflicts.length} arbitrage(s)) · OSV.dev : ${bb.osvOk ? `${bb.osvQueried} paquet(s)` : 'indisponible'}`,
+    commitSha: bb.commitSha,
+    engineMeta: `Orchestrateur DAG (6 agents, ${bb.missions.filter((m) => m.status === 'completed').length} mission(s) exécutée(s), ${bb.verificationResolutions.length} vérification(s) croisée(s), ${bb.conflicts.length} note(s)/arbitrage(s)) · OSV.dev : ${bb.osvOk ? `${bb.osvQueried} paquet(s)` : 'indisponible'}`,
     filesTotal: bb.allFiles.length,
     filesRead: bb.readableFiles.length,
     filesSkipped: bb.skippedCount,
+    notFetchedCount: bb.notFetchedCount,
+    sourceExcludedSummary: excludedParts.length ? excludedParts.join(', ') : undefined,
+    manifestsCount: bb.facts.manifests?.length || 0,
     osvQueried: bb.osvQueried,
     osvOk: bb.osvOk,
     osvError: bb.osvError,
